@@ -1,0 +1,101 @@
+const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+export const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws/stream";
+
+export function getToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem("apexpaper_token");
+}
+
+export function setToken(token: string | null) {
+  if (typeof window === "undefined") return;
+  if (token) localStorage.setItem("apexpaper_token", token);
+  else localStorage.removeItem("apexpaper_token");
+}
+
+async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const token = getToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(options.headers as Record<string, string>),
+  };
+  if (token) {
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  const res = await fetch(`${API_URL}${path}`, {
+    ...options,
+    headers,
+  });
+
+  if (!res.ok) {
+    let msg = `Request failed (${res.status})`;
+    try {
+      const err = await res.json();
+      msg = err.detail || msg;
+    } catch {
+      // ignore
+    }
+    throw new Error(msg);
+  }
+  return res.json();
+}
+
+export const api = {
+  // Auth
+  demoLogin: () => request<{ access_token: string; user: any }>("/api/auth/demo", { method: "POST" }),
+  login: (username_or_email: string, password: string) =>
+    request<{ access_token: string; user: any }>("/api/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ username_or_email, password }),
+    }),
+  register: (email: string, username: string, password: string) =>
+    request<{ access_token: string; user: any }>("/api/auth/register", {
+      method: "POST",
+      body: JSON.stringify({ email, username, password }),
+    }),
+  me: () => request<any>("/api/auth/me"),
+  deleteUser: () => request<any>("/api/auth/me", { method: "DELETE" }),
+
+  // Market
+  getInstruments: () => request<any[]>("/api/market/instruments"),
+  getCandles: (symbol: string, timeframe: string, limit = 200) =>
+    request<any[]>(`/api/market/candles/${symbol}?timeframe=${timeframe}&limit=${limit}`),
+  getMarketHealth: () => request<any>("/api/market/health"),
+
+  // Accounts
+  getAccounts: () => request<any[]>("/api/accounts"),
+  createAccount: (body: any) =>
+    request<any>("/api/accounts", { method: "POST", body: JSON.stringify(body) }),
+  updateAccount: (accountId: string, body: any) =>
+    request<any>(`/api/accounts/${accountId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  resetAccount: (accountId: string, starting_balance?: number) =>
+    request<any>(`/api/accounts/${accountId}/reset`, {
+      method: "POST",
+      body: JSON.stringify({ starting_balance }),
+    }),
+
+  // Orders & Positions
+  placeOrder: (body: any) =>
+    request<any>("/api/orders", { method: "POST", body: JSON.stringify(body) }),
+  getOrders: (accountId: string) => request<any[]>(`/api/orders?account_id=${accountId}`),
+  cancelOrder: (orderId: string) => request<any>(`/api/orders/${orderId}`, { method: "DELETE" }),
+  getPositions: (accountId: string) => request<any[]>(`/api/positions?account_id=${accountId}`),
+  updatePositionRisk: (positionId: string, body: any) =>
+    request<any>(`/api/positions/${positionId}/risk`, { method: "PATCH", body: JSON.stringify(body) }),
+  closePosition: (positionId: string, quantity?: number) =>
+    request<any>(`/api/positions/${positionId}/close`, {
+      method: "POST",
+      body: JSON.stringify(quantity ? { quantity } : {}),
+    }),
+
+  // Trades & Analytics
+  getTrades: (accountId: string) => request<any[]>(`/api/trades?account_id=${accountId}`),
+  updateTradeJournal: (tradeId: string, body: any) =>
+    request<any>(`/api/trades/${tradeId}/journal`, { method: "PATCH", body: JSON.stringify(body) }),
+  getAnalytics: (accountId: string) => request<any>(`/api/analytics/${accountId}`),
+
+  // Simulator Config
+  getConfig: () => request<any>("/api/config"),
+  updateConfig: (body: any) =>
+    request<any>("/api/config", { method: "PATCH", body: JSON.stringify(body) }),
+};

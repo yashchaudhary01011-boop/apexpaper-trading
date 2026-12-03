@@ -1,0 +1,10 @@
+{
+  "name": "ApexPaper Trading Simulator",
+  "short_name": "ApexPaper",
+  "description": "Live Market Paper Trading & Simulation Platform (Virtual Funds Only)",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B0E14",
+  "theme_color": "#0B0E14",
+  "orientation": "any"
+}

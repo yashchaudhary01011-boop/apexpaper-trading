@@ -1,0 +1,249 @@
+import asyncio
+import logging
+from datetime import datetime, timedelta, timezone
+from typing import AsyncIterator, Dict, List
+import httpx
+
+from app.market_data.base import (
+    BaseMarketDataProvider,
+    Instrument,
+    NormalizedCandle,
+    NormalizedTick,
+)
+
+logger = logging.getLogger(__name__)
+
+YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart"
+HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ApexPaper/1.0"}
+
+TF_TO_YAHOO = {
+    "1m": ("1m", "1d"),
+    "5m": ("5m", "5d"),
+    "15m": ("15m", "5d"),
+    "1h": ("1h", "1mo"),
+    "4h": ("1h", "3mo"),
+    "1d": ("1d", "1y"),
+}
+
+FALLBACK_MULTI_ASSET_PRICES = {
+    "RELIANCE.NS": 1310.0,
+    "TCS.NS": 4180.0,
+    "HDFCBANK.NS": 1765.0,
+    "INFY.NS": 1890.0,
+    "ICICIBANK.NS": 1295.0,
+    "NIFTY50": 24350.0,
+    "BANKNIFTY": 52100.0,
+    "SENSEX": 80200.0,
+    "MCX-GOLD": 2655.0,
+    "MCX-SILVER": 31.2,
+    "MCX-CRUDE": 69.5,
+    "MCX-NATGAS": 3.18,
+    "MCX-COPPER": 4.15,
+    "GOLD-MCX": 76500.0,
+    "GOLDM-MCX": 76500.0,
+    "SILVER-MCX": 88500.0,
+    "SILVERM-MCX": 88500.0,
+    "CRUDEOIL-MCX": 5880.0,
+    "NATURALGAS-MCX": 268.0,
+    "COPPER-MCX": 815.0,
+    "ALUMINIUM-MCX": 238.0,
+    "EUR-USD": 1.056,
+    "GBP-USD": 1.268,
+    "USD-JPY": 150.4,
+    "USD-INR": 84.55,
+    "AUD-USD": 0.651,
+}
+
+
+MCX_INR_UNIT_FACTORS = {
+    "GOLD-MCX": 10.0 / 31.1034768,      # USD/oz -> INR/10g
+    "GOLDM-MCX": 10.0 / 31.1034768,     # USD/oz -> INR/10g
+    "SILVER-MCX": 1000.0 / 31.1034768,  # USD/oz -> INR/1kg
+    "SILVERM-MCX": 1000.0 / 31.1034768, # USD/oz -> INR/1kg
+    "CRUDEOIL-MCX": 1.0,                # USD/bbl -> INR/bbl
+    "NATURALGAS-MCX": 1.0,              # USD/mmBtu -> INR/mmBtu
+    "COPPER-MCX": 2.20462,              # USD/lb -> INR/kg
+    "ALUMINIUM-MCX": 0.001,             # USD/mt -> INR/kg
+}
+
+
+class YahooMultiAssetProvider(BaseMarketDataProvider):
+    """Market data adapter for NSE/BSE equities & indices, Indian MCX futures, and Forex."""
+
+    name = "yahoo_multi_asset"
+    asset_class = "multi"
+    is_live = True
+
+    def __init__(self) -> None:
+        self._last_prices: Dict[str, float] = dict(FALLBACK_MULTI_ASSET_PRICES)
+        self._usdinr_rate: float = 84.55
+        self.mcx_premium_pct: float = 15.3
+
+    def _determine_feed_status(self, instrument: Instrument) -> tuple[str, str]:
+        ist_now = datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)
+        wd = ist_now.weekday()  # 0=Mon .. 6=Sun
+        mins = ist_now.hour * 60 + ist_now.minute
+
+        if instrument.exchange == "MCX" and instrument.quote_asset == "INR":
+            return (
+                "DERIVED",
+                "Derived from international futures (Yahoo) + USD/INR + MCX domestic premium",
+            )
+        if instrument.exchange in ("NSE", "BSE"):
+            is_open = wd < 5 and (9 * 60 + 15) <= mins <= (15 * 60 + 30)
+            if not is_open:
+                return ("MARKET CLOSED", "NSE/BSE closed (09:15-15:30 IST); last close via Yahoo")
+            return ("DELAYED", "Polled via Yahoo Finance (delayed/non-exchange feed)")
+        if instrument.asset_class == "forex":
+            if wd >= 5:
+                return ("MARKET CLOSED", "Forex weekend close; last quote via Yahoo")
+            return ("DELAYED", "Polled via Yahoo Finance (4s interval)")
+        return (
+            "DELAYED",
+            "Polled via Yahoo Finance",
+        )
+
+    def _quote_multiplier(self, instrument: Instrument) -> float:
+        if instrument.exchange == "MCX" and instrument.quote_asset == "INR":
+            return (
+                self._usdinr_rate
+                * MCX_INR_UNIT_FACTORS.get(instrument.symbol, 1.0)
+                * (1.0 + self.mcx_premium_pct / 100.0)
+            )
+        return 1.0
+
+    async def _fetch_chart_payload(
+        self, client: httpx.AsyncClient, provider_symbol: str, interval: str, range_str: str
+    ) -> dict:
+        url = f"{YAHOO_CHART_URL}/{provider_symbol}"
+        resp = await client.get(
+            url,
+            params={"interval": interval, "range": range_str},
+            headers=HEADERS,
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+    async def fetch_historical_candles(
+        self, instrument: Instrument, timeframe: str, limit: int = 200
+    ) -> List[NormalizedCandle]:
+        interval, range_str = TF_TO_YAHOO.get(timeframe, ("5m", "5d"))
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            data = await self._fetch_chart_payload(client, instrument.provider_symbol, interval, range_str)
+
+        result = data.get("chart", {}).get("result", [])
+        if not result:
+            return []
+
+        res0 = result[0]
+        timestamps = res0.get("timestamp", [])
+        quote = res0.get("indicators", {}).get("quote", [{}])[0]
+        opens = quote.get("open", [])
+        highs = quote.get("high", [])
+        lows = quote.get("low", [])
+        closes = quote.get("close", [])
+        volumes = quote.get("volume", [])
+
+        mult = self._quote_multiplier(instrument)
+        candles: List[NormalizedCandle] = []
+        for i, ts in enumerate(timestamps):
+            o = opens[i] if i < len(opens) else None
+            h = highs[i] if i < len(highs) else None
+            l = lows[i] if i < len(lows) else None
+            c = closes[i] if i < len(closes) else None
+            v = volumes[i] if i < len(volumes) else 0
+            if None in (o, h, l, c):
+                continue
+            candles.append(
+                NormalizedCandle(
+                    symbol=instrument.symbol,
+                    timeframe=timeframe,
+                    time=int(ts),
+                    open=round(float(o) * mult, instrument.price_precision),
+                    high=round(float(h) * mult, instrument.price_precision),
+                    low=round(float(l) * mult, instrument.price_precision),
+                    close=round(float(c) * mult, instrument.price_precision),
+                    volume=float(v or 0),
+                )
+            )
+        if timeframe == "4h" and candles:
+            agg: Dict[int, NormalizedCandle] = {}
+            for cd in candles:
+                b = cd.time - (cd.time % 14400)
+                if b not in agg:
+                    agg[b] = NormalizedCandle(
+                        symbol=cd.symbol, timeframe="4h", time=b,
+                        open=cd.open, high=cd.high, low=cd.low, close=cd.close, volume=cd.volume
+                    )
+                else:
+                    cur = agg[b]
+                    cur.high = max(cur.high, cd.high)
+                    cur.low = min(cur.low, cd.low)
+                    cur.close = cd.close
+                    cur.volume += cd.volume
+            candles = [agg[k] for k in sorted(agg.keys())]
+        return candles[-limit:]
+
+    async def fetch_initial_snapshots(self, instruments: List[Instrument]) -> Dict[str, NormalizedTick]:
+        snapshots: Dict[str, NormalizedTick] = {}
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            async def fetch_one(inst: Instrument):
+                try:
+                    data = await self._fetch_chart_payload(client, inst.provider_symbol, "1m", "1d")
+                    meta = data["chart"]["result"][0]["meta"]
+                    raw_price = float(meta.get("regularMarketPrice") or 0)
+                    raw_prev = float(meta.get("chartPreviousClose") or raw_price)
+                    if raw_price <= 0:
+                        return
+                    if inst.symbol == "USD-INR":
+                        self._usdinr_rate = raw_price
+                    mult = self._quote_multiplier(inst)
+                    price = raw_price * mult
+                    prev_close = raw_prev * mult
+                    self._last_prices[inst.symbol] = price
+                    chg = ((price - prev_close) / prev_close * 100.0) if prev_close > 0 else 0.0
+                    spread = max(inst.tick_size, price * 0.0002)
+                    status_str, note_str = self._determine_feed_status(inst)
+                    snapshots[inst.symbol] = NormalizedTick(
+                        symbol=inst.symbol,
+                        provider=self.name,
+                        price=round(price, inst.price_precision),
+                        bid=round(price - spread / 2, inst.price_precision),
+                        ask=round(price + spread / 2, inst.price_precision),
+                        volume_24h=float(meta.get("regularMarketVolume") or 0),
+                        change_24h_pct=round(chg, 2),
+                        high_24h=round(float(meta.get("regularMarketDayHigh") or raw_price) * mult, inst.price_precision),
+                        low_24h=round(float(meta.get("regularMarketDayLow") or raw_price) * mult, inst.price_precision),
+                        timestamp_ms=now_ms,
+                        is_live=(status_str == "LIVE"),
+                        feed_status=status_str,
+                        source_note=note_str,
+                    )
+                except Exception:
+                    # Fallback snapshot marked STALE / is_live=False if external quote fails
+                    p = self._last_prices.get(inst.symbol, 100.0)
+                    spread = max(inst.tick_size, p * 0.0003)
+                    snapshots[inst.symbol] = NormalizedTick(
+                        symbol=inst.symbol,
+                        provider="multi_asset_fallback",
+                        price=round(p, inst.price_precision),
+                        bid=round(p - spread / 2, inst.price_precision),
+                        ask=round(p + spread / 2, inst.price_precision),
+                        change_24h_pct=0.0,
+                        timestamp_ms=now_ms,
+                        is_live=False,
+                        feed_status="DISCONNECTED",
+                        source_note="External quote unavailable; fallback price",
+                    )
+
+            await asyncio.gather(*(fetch_one(inst) for inst in instruments))
+        return snapshots
+
+    async def stream_ticks(self, instruments: List[Instrument]) -> AsyncIterator[NormalizedTick]:
+        while True:
+            snapshots = await self.fetch_initial_snapshots(instruments)
+            for tick in snapshots.values():
+                yield tick
+            await asyncio.sleep(4.0)

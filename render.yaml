@@ -1,0 +1,39 @@
+databases:
+  - name: apexpaper-db
+    plan: free
+    databaseName: paper_trading
+    user: apexpaper
+
+services:
+  - type: web
+    name: apexpaper-backend
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: starter
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        fromDatabase:
+          name: apexpaper-db
+          property: connectionString
+      - key: CORS_ORIGINS
+        value: https://apexpaper-frontend.onrender.com
+      - key: ENABLE_SIMULATED_FALLBACK
+        value: "true"
+
+  - type: web
+    name: apexpaper-frontend
+    runtime: docker
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    plan: starter
+    envVars:
+      - key: NEXT_PUBLIC_API_URL
+        value: https://apexpaper-backend.onrender.com
+      - key: NEXT_PUBLIC_WS_URL
+        value: wss://apexpaper-backend.onrender.com/ws/stream

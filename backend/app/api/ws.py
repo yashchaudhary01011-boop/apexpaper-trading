@@ -1,0 +1,50 @@
+import json
+from dataclasses import asdict
+from typing import Optional
+from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+
+from app.core.security import decode_access_token
+from app.market_data.manager import market_data_manager
+from app.services.ws_broadcaster import ws_broadcaster
+
+router = APIRouter(tags=["websocket"])
+
+
+@router.websocket("/ws/stream")
+async def websocket_stream(ws: WebSocket, token: Optional[str] = Query(default=None)):
+    user_id = decode_access_token(token) if token else None
+    if token and not user_id:
+        await ws.close(code=4001, reason="Invalid or expired token")
+        return
+
+    await ws_broadcaster.connect(ws, user_id=user_id)
+    try:
+        # Send initial market snapshot & health immediately upon connect
+        await ws.send_text(
+            json.dumps(
+                {
+                    "type": "snapshot",
+                    "data": {
+                        "health": asdict(market_data_manager.health()),
+                        "ticks": {
+                            sym: asdict(t) for sym, t in market_data_manager.latest_ticks.items()
+                        },
+                    },
+                }
+            )
+        )
+        while True:
+            msg = await ws.receive_text()
+            if msg == "ping":
+                await ws.send_text(
+                    json.dumps(
+                        {
+                            "type": "pong",
+                            "data": {"health": asdict(market_data_manager.health())},
+                        }
+                    )
+                )
+    except WebSocketDisconnect:
+        await ws_broadcaster.disconnect(ws)
+    except Exception:
+        await ws_broadcaster.disconnect(ws)
