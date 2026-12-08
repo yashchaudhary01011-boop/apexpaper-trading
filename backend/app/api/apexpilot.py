@@ -674,7 +674,7 @@ async def apexpilot_dashboard(
     open_positions = 0
     if acc_ids:
         t_res = await db.execute(select(Trade).where(Trade.account_id.in_(acc_ids)))
-        bot_trades = [t for t in t_res.scalars().all() if not strat_names or t.strategy_tag in strat_names]
+        bot_trades = [t for t in t_res.scalars().all() if t.strategy_tag and t.strategy_tag in strat_names]
         p_res = await db.execute(select(Position).where(Position.account_id.in_(acc_ids)))
         open_positions = len(list(p_res.scalars().all()))
 

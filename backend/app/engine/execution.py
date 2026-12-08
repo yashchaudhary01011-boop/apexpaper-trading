@@ -476,6 +476,7 @@ class ExecutionEngine:
         synthetic_order.fee_paid = fee
         synthetic_order.slippage_cost = round(slippage_cost * fx, 4)
         synthetic_order.spread_cost = round(spread_cost * fx, 4)
+        account.total_fees_paid = round(account.total_fees_paid + fee, 4)
         db.add(synthetic_order)
         await db.flush()
 

@@ -50,10 +50,10 @@ export default function AuthScreen({ onAuthenticated }: Props) {
   };
 
   return (
-    <div className="min-h-screen bg-terminal-bg flex items-center justify-center p-4">
+    <div className="min-h-screen bg-terminal-bg flex items-center justify-center p-3 sm:p-4">
       <div className="w-full max-w-4xl grid md:grid-cols-2 bg-terminal-panel border border-terminal-border rounded-xl overflow-hidden shadow-2xl">
-        {/* Left: Platform Pitch */}
-        <div className="p-8 bg-gradient-to-br from-[#111827] via-[#0F172A] to-[#0B0E14] flex flex-col justify-between border-b md:border-b-0 md:border-r border-terminal-border">
+        {/* Left on Desktop / Second on Mobile: Platform Pitch */}
+        <div className="order-2 md:order-1 p-5 sm:p-8 bg-gradient-to-br from-[#111827] via-[#0F172A] to-[#0B0E14] flex flex-col justify-between border-t md:border-t-0 md:border-r border-terminal-border">
           <div>
             <div className="flex items-center gap-2.5 mb-6">
               <div className="w-9 h-9 rounded-lg bg-terminal-accent/20 border border-terminal-accent/40 flex items-center justify-center">
@@ -110,8 +110,19 @@ export default function AuthScreen({ onAuthenticated }: Props) {
           </div>
         </div>
 
-        {/* Right: Auth Form */}
-        <div className="p-8 flex flex-col justify-center">
+        {/* Right on Desktop / First on Mobile: Auth Form */}
+        <div className="order-1 md:order-2 p-5 sm:p-8 flex flex-col justify-center">
+          <div className="flex md:hidden items-center justify-between mb-4">
+            <div className="flex items-center gap-2">
+              <div className="w-7 h-7 rounded-lg bg-terminal-accent/20 border border-terminal-accent/40 flex items-center justify-center">
+                <Activity className="w-4 h-4 text-terminal-accent" />
+              </div>
+              <span className="font-bold text-base text-white">ApexPaper</span>
+            </div>
+            <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-400 font-semibold">
+              SIMULATOR
+            </span>
+          </div>
           <button
             onClick={handleDemo}
             disabled={loading}

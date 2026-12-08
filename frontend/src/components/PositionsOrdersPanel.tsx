@@ -27,6 +27,10 @@ export default function PositionsOrdersPanel({
     const inst = instruments.find((i) => i.symbol === symbol);
     return currencySymbol(inst?.quote_asset || "USD");
   };
+  const fmtSignedUsd = (n: number) =>
+    `${n >= 0 ? "+" : "-"}$${Math.abs(n).toFixed(2)}`;
+  const fmtPrice = (n: number) =>
+    n.toLocaleString(undefined, { maximumFractionDigits: 4 });
   const [tab, setTab] = useState<"positions" | "orders" | "order_history" | "history">("positions");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editSl, setEditSl] = useState("");
@@ -86,11 +90,11 @@ export default function PositionsOrdersPanel({
 
   return (
     <div className="flex flex-col h-full bg-terminal-panel border border-terminal-border rounded-lg overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-b border-terminal-border bg-terminal-card/40">
-        <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 border-b border-terminal-border bg-terminal-card/40">
+        <div className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full md:w-auto">
           <button
             onClick={() => setTab("positions")}
-            className={`px-3 py-1 text-xs font-medium rounded-md transition ${
+            className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap transition ${
               tab === "positions"
                 ? "bg-terminal-hover text-white"
                 : "text-terminal-muted hover:text-white"
@@ -100,7 +104,7 @@ export default function PositionsOrdersPanel({
           </button>
           <button
             onClick={() => setTab("orders")}
-            className={`px-3 py-1 text-xs font-medium rounded-md transition ${
+            className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap transition ${
               tab === "orders"
                 ? "bg-terminal-hover text-white"
                 : "text-terminal-muted hover:text-white"
@@ -110,7 +114,7 @@ export default function PositionsOrdersPanel({
           </button>
           <button
             onClick={() => setTab("order_history")}
-            className={`px-3 py-1 text-xs font-medium rounded-md transition ${
+            className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap transition ${
               tab === "order_history"
                 ? "bg-terminal-hover text-white"
                 : "text-terminal-muted hover:text-white"
@@ -120,7 +124,7 @@ export default function PositionsOrdersPanel({
           </button>
           <button
             onClick={() => setTab("history")}
-            className={`px-3 py-1 text-xs font-medium rounded-md transition ${
+            className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap transition ${
               tab === "history"
                 ? "bg-terminal-hover text-white"
                 : "text-terminal-muted hover:text-white"
@@ -143,7 +147,142 @@ export default function PositionsOrdersPanel({
 
       <div className="flex-1 overflow-auto">
         {tab === "positions" && (
-          <table className="w-full text-xs">
+          <>
+          {/* Mobile Native Position Cards */}
+          <div className="md:hidden p-2 space-y-2">
+            {positions.length === 0 ? (
+              <div className="text-center py-8 text-xs text-terminal-muted">
+                No open positions yet. Tap BUY or SELL on Trade to begin.
+              </div>
+            ) : (
+              positions.map((pos) => (
+                <div
+                  key={pos.id}
+                  className="bg-terminal-bg border border-terminal-border rounded-xl p-3 space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => onSelectSymbol(pos.symbol)}
+                        className="font-bold text-sm text-white hover:text-terminal-accent truncate"
+                      >
+                        {pos.symbol}
+                      </button>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                          pos.side === "LONG"
+                            ? "bg-emerald-500/15 text-terminal-bull"
+                            : "bg-red-500/15 text-terminal-bear"
+                        }`}
+                      >
+                        {pos.side}
+                      </span>
+                      <span className="text-[10px] text-terminal-muted font-mono">
+                        {pos.leverage}x
+                      </span>
+                    </div>
+                    <div
+                      className={`text-right font-mono text-xs font-bold ${
+                        pos.unrealized_pnl >= 0 ? "text-terminal-bull" : "text-terminal-bear"
+                      }`}
+                    >
+                      {fmtSignedUsd(pos.unrealized_pnl)} ({pos.unrealized_pnl_pct.toFixed(2)}%)
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 text-[11px] font-mono bg-terminal-panel/60 rounded-lg p-2">
+                    <div>
+                      <div className="text-[9px] text-terminal-muted uppercase">Qty</div>
+                      <div className="text-white">{pos.quantity}</div>
+                    </div>
+                    <div>
+                      <div className="text-[9px] text-terminal-muted uppercase">Entry</div>
+                      <div className="text-white">
+                        {quoteSym(pos.symbol)}{fmtPrice(pos.avg_entry_price)}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[9px] text-terminal-muted uppercase">Mark</div>
+                      <div className="text-white">
+                        {quoteSym(pos.symbol)}{fmtPrice(pos.mark_price)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {editingId === pos.id ? (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="number"
+                        step="any"
+                        value={editSl}
+                        onChange={(e) => setEditSl(e.target.value)}
+                        placeholder="SL"
+                        className="flex-1 min-w-0 px-2 py-1 bg-terminal-panel border border-terminal-border rounded text-xs font-mono"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        value={editTp}
+                        onChange={(e) => setEditTp(e.target.value)}
+                        placeholder="TP"
+                        className="flex-1 min-w-0 px-2 py-1 bg-terminal-panel border border-terminal-border rounded text-xs font-mono"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSaveRisk(pos.id)}
+                        className="px-2.5 py-1 rounded bg-terminal-bull/20 text-terminal-bull text-xs font-semibold"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="px-2 py-1 rounded bg-terminal-panel text-terminal-muted text-xs"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(pos.id);
+                          setEditSl(pos.stop_loss ? String(pos.stop_loss) : "");
+                          setEditTp(pos.take_profit ? String(pos.take_profit) : "");
+                          setEditTrail(pos.trailing_stop_pct ? String(pos.trailing_stop_pct) : "");
+                        }}
+                        className="px-2.5 py-1.5 rounded-lg bg-terminal-panel border border-terminal-border text-[11px] text-terminal-muted hover:text-white flex items-center gap-1"
+                      >
+                        <Edit3 className="w-3 h-3" /> SL/TP
+                      </button>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleClose(pos, 50)}
+                          disabled={busyId === pos.id}
+                          className="px-2.5 py-1.5 rounded-lg bg-terminal-panel border border-terminal-border text-[11px] text-white font-medium disabled:opacity-50"
+                        >
+                          Close 50%
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleClose(pos, 100)}
+                          disabled={busyId === pos.id}
+                          className="px-3 py-1.5 rounded-lg bg-red-500/15 border border-red-500/30 text-terminal-bear text-[11px] font-bold disabled:opacity-50"
+                        >
+                          Close
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+
+          <table className="hidden md:table w-full text-xs">
             <thead className="text-[10px] uppercase text-terminal-muted border-b border-terminal-border bg-terminal-bg/60 sticky top-0">
               <tr>
                 <th className="text-left px-3 py-2">Symbol</th>
@@ -161,7 +300,7 @@ export default function PositionsOrdersPanel({
               {positions.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="text-center py-8 text-terminal-muted">
-                    No open positions. Place a paper order on the right to begin.
+                    No open positions yet.
                   </td>
                 </tr>
               ) : (
@@ -298,10 +437,42 @@ export default function PositionsOrdersPanel({
               )}
             </tbody>
           </table>
+          </>
         )}
 
         {tab === "orders" && (
-          <table className="w-full text-xs">
+          <>
+          <div className="md:hidden p-2 space-y-2">
+            {pendingOrders.length === 0 ? (
+              <div className="text-center py-8 text-xs text-terminal-muted">
+                No pending limit or stop orders.
+              </div>
+            ) : (
+              pendingOrders.map((ord) => (
+                <div key={ord.id} className="bg-terminal-bg border border-terminal-border rounded-xl p-3 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-xs text-white">{ord.symbol}</span>
+                      <span className={`text-[10px] font-bold ${ord.side === "BUY" ? "text-terminal-bull" : "text-terminal-bear"}`}>{ord.side}</span>
+                      <span className="text-[10px] font-mono text-terminal-muted">{ord.order_type}</span>
+                    </div>
+                    <div className="text-[11px] font-mono text-terminal-muted mt-0.5">
+                      Qty {ord.quantity} · {ord.limit_price ? `Lim $${fmtPrice(ord.limit_price)}` : ord.stop_price ? `Stop $${fmtPrice(ord.stop_price)}` : "—"}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCancelOrder(ord.id)}
+                    disabled={busyId === ord.id}
+                    className="px-2.5 py-1.5 rounded-lg bg-terminal-panel border border-terminal-border text-terminal-bear text-[11px] font-semibold"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+          <table className="hidden md:table w-full text-xs">
             <thead className="text-[10px] uppercase text-terminal-muted border-b border-terminal-border bg-terminal-bg/60 sticky top-0">
               <tr>
                 <th className="text-left px-3 py-2">Symbol</th>
@@ -354,10 +525,36 @@ export default function PositionsOrdersPanel({
               )}
             </tbody>
           </table>
+          </>
         )}
 
         {tab === "order_history" && (
-          <table className="w-full text-xs">
+          <>
+          <div className="md:hidden p-2 space-y-2">
+            {orders.length === 0 ? (
+              <div className="text-center py-8 text-xs text-terminal-muted">
+                No order history yet.
+              </div>
+            ) : (
+              orders.slice(0, 30).map((ord) => (
+                <div key={ord.id} className="bg-terminal-bg border border-terminal-border rounded-xl p-3 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-xs text-white">{ord.symbol}</span>
+                      <span className={`text-[10px] font-bold ${ord.side === "BUY" ? "text-terminal-bull" : "text-terminal-bear"}`}>{ord.side}</span>
+                      <span className="text-[10px] font-mono text-terminal-muted">{ord.order_type}</span>
+                    </div>
+                    <span className="text-[10px] font-mono text-terminal-muted">{ord.status}</span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono text-terminal-muted">
+                    <span>Qty {ord.filled_quantity}/{ord.quantity}</span>
+                    <span className="text-white">{ord.avg_fill_price ? `$${fmtPrice(ord.avg_fill_price)}` : "—"}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <table className="hidden md:table w-full text-xs">
             <thead className="text-[10px] uppercase text-terminal-muted border-b border-terminal-border bg-terminal-bg/60 sticky top-0">
               <tr>
                 <th className="text-left px-3 py-2">Symbol</th>
@@ -407,10 +604,38 @@ export default function PositionsOrdersPanel({
               )}
             </tbody>
           </table>
+          </>
         )}
 
         {tab === "history" && (
-          <table className="w-full text-xs">
+          <>
+          <div className="md:hidden p-2 space-y-2">
+            {trades.length === 0 ? (
+              <div className="text-center py-8 text-xs text-terminal-muted">
+                No closed trades yet.
+              </div>
+            ) : (
+              trades.slice(0, 25).map((t) => (
+                <div key={t.id} className="bg-terminal-bg border border-terminal-border rounded-xl p-3 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold text-xs text-white">{t.symbol}</span>
+                      <span className={`text-[10px] font-bold ${t.side === "LONG" ? "text-terminal-bull" : "text-terminal-bear"}`}>{t.side}</span>
+                      <span className="text-[10px] text-terminal-muted">{t.close_reason}</span>
+                    </div>
+                    <span className={`font-mono text-xs font-bold ${t.net_pnl >= 0 ? "text-terminal-bull" : "text-terminal-bear"}`}>
+                      {fmtSignedUsd(t.net_pnl)}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono text-terminal-muted">
+                    <span>Qty {t.quantity}</span>
+                    <span>${fmtPrice(t.entry_price)} → ${fmtPrice(t.exit_price)}</span>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+          <table className="hidden md:table w-full text-xs">
             <thead className="text-[10px] uppercase text-terminal-muted border-b border-terminal-border bg-terminal-bg/60 sticky top-0">
               <tr>
                 <th className="text-left px-3 py-2">Symbol</th>
@@ -441,8 +666,8 @@ export default function PositionsOrdersPanel({
                       {t.side}
                     </td>
                     <td className="px-2 py-2 text-right font-mono">{t.quantity}</td>
-                    <td className="px-2 py-2 text-right font-mono">${t.entry_price}</td>
-                    <td className="px-2 py-2 text-right font-mono">${t.exit_price}</td>
+                    <td className="px-2 py-2 text-right font-mono">${fmtPrice(t.entry_price)}</td>
+                    <td className="px-2 py-2 text-right font-mono">${fmtPrice(t.exit_price)}</td>
                     <td className="px-2 py-2 text-right text-[10px] text-terminal-muted">
                       {t.close_reason}
                     </td>
@@ -451,13 +676,14 @@ export default function PositionsOrdersPanel({
                         t.net_pnl >= 0 ? "text-terminal-bull" : "text-terminal-bear"
                       }`}
                     >
-                      {t.net_pnl >= 0 ? "+" : ""}${t.net_pnl.toFixed(2)}
+                      {fmtSignedUsd(t.net_pnl)}
                     </td>
                   </tr>
                 ))
               )}
             </tbody>
           </table>
+          </>
         )}
       </div>
     </div>

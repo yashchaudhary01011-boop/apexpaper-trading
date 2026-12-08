@@ -981,7 +981,7 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
 
       {/* === TAB 6: BOT PERFORMANCE === */}
       {tab === "performance" && (
-        <div className="bg-terminal-panel border border-terminal-border rounded-lg overflow-hidden text-xs">
+        <div className="bg-terminal-panel border border-terminal-border rounded-lg overflow-x-auto text-xs">
           <table className="w-full">
             <thead className="text-[10px] uppercase text-terminal-muted border-b border-terminal-border bg-terminal-bg/60">
               <tr>

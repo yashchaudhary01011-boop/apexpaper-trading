@@ -337,7 +337,7 @@ export default function TradingApp() {
             </span>
           </div>
 
-          <nav className="hidden lg:flex items-center gap-1">
+          <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1 shrink-0">
             {(
               [
                 { id: "terminal", label: "Terminal", icon: ChartIcon },
@@ -352,14 +352,17 @@ export default function TradingApp() {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setNav(item.id)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition ${
+                  onClick={() => {
+                    setShowNotifs(false);
+                    setNav(item.id);
+                  }}
+                  className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition ${
                     nav === item.id
                       ? "bg-terminal-hover text-white"
                       : "text-terminal-muted hover:text-white"
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{item.label}</span>
                 </button>
               );
@@ -368,12 +371,15 @@ export default function TradingApp() {
         </div>
 
         {/* Account & Feed Status */}
-        <div className="flex items-center gap-2 lg:gap-3 text-xs">
+        <div className="flex items-center gap-2 text-xs shrink-0">
           {liveAccount && (
             <button
               type="button"
-              onClick={() => setMobileTab("portfolio")}
-              className="flex lg:hidden items-center gap-2 bg-terminal-bg px-2.5 py-1 rounded-full border border-terminal-border font-mono text-[11px]"
+              onClick={() => {
+                setShowNotifs(false);
+                setMobileTab("portfolio");
+              }}
+              className="flex lg:hidden items-center gap-2 bg-terminal-bg px-2.5 py-1 rounded-full border border-terminal-border font-mono text-[11px] whitespace-nowrap"
             >
               <span className="font-bold text-white">
                 ${liveEquity.toLocaleString(undefined, { maximumFractionDigits: 0 })}
@@ -388,25 +394,25 @@ export default function TradingApp() {
             </button>
           )}
           {liveAccount && (
-            <div className="hidden lg:flex items-center gap-4 bg-terminal-bg px-3 py-1 rounded-md border border-terminal-border font-mono">
+            <div className="hidden lg:flex items-center gap-3 bg-terminal-bg px-2.5 py-1 rounded-md border border-terminal-border font-mono whitespace-nowrap">
               <div>
-                <span className="text-terminal-muted mr-1.5">Equity:</span>
+                <span className="text-terminal-muted mr-1">Equity:</span>
                 <b className="text-white">${liveEquity.toLocaleString(undefined, { maximumFractionDigits: 2 })}</b>
               </div>
               <div>
-                <span className="text-terminal-muted mr-1.5">uPnL:</span>
+                <span className="text-terminal-muted mr-1">uPnL:</span>
                 <b className={liveAccount.unrealized_pnl >= 0 ? "text-terminal-bull" : "text-terminal-bear"}>
                   {liveAccount.unrealized_pnl >= 0 ? "+" : ""}${liveAccount.unrealized_pnl.toFixed(2)}
                 </b>
               </div>
-              <div>
-                <span className="text-terminal-muted mr-1.5">Balance:</span>
+              <div className="hidden 2xl:block">
+                <span className="text-terminal-muted mr-1">Balance:</span>
                 <span>${liveAccount.balance.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
               </div>
-              <div>
-                <span className="text-terminal-muted mr-1.5">Buying Power:</span>
+              <div className="hidden xl:block">
+                <span className="text-terminal-muted mr-1">BP:</span>
                 <span className="text-terminal-accent">
-                  ${liveAccount.buying_power.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                  ${liveAccount.buying_power.toLocaleString(undefined, { maximumFractionDigits: 0 })}
                 </span>
               </div>
             </div>
@@ -485,17 +491,22 @@ export default function TradingApp() {
           </button>
 
           <button
-            onClick={() => setShowMobileMenu(true)}
+            onClick={() => {
+              setShowNotifs(false);
+              setShowMobileMenu(true);
+            }}
             className="lg:hidden p-1.5 rounded-md bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-white"
             title="Menu"
+            aria-label="Open menu"
           >
             <Menu className="w-4 h-4" />
           </button>
         </div>
       </header>
 
+      <main className="flex-1 flex flex-col overflow-hidden">
       {/* ==================== MOBILE NATIVE APP SHELL (< lg) ==================== */}
-      <main className="lg:hidden flex-1 flex flex-col overflow-hidden pb-16">
+      <div className="lg:hidden flex-1 flex flex-col overflow-hidden pb-16">
         {mobileTab === "markets" && (
           <div className="flex-1 p-2 overflow-hidden">
             <Watchlist
@@ -574,7 +585,7 @@ export default function TradingApp() {
             </div>
 
             {/* Full-height Chart */}
-            <div className="flex-1 min-h-0 p-1.5 overflow-hidden">
+            <div className="flex-1 min-h-[300px] p-1.5 overflow-hidden">
               <CandlestickChart
                 instrument={selectedInstrument}
                 latestTick={activeTick}
@@ -585,6 +596,7 @@ export default function TradingApp() {
                     (o.status === "PENDING" || o.status === "PARTIALLY_FILLED")
                 )}
                 botSignals={botSignals}
+                hideSymbolHeader={true}
               />
             </div>
 
@@ -739,14 +751,14 @@ export default function TradingApp() {
               </div>
             </div>
           )}
-      </main>
+      </div>
 
       {/* ==================== DESKTOP PRO TERMINAL (lg+) ==================== */}
-      <main className="hidden lg:block flex-1 overflow-hidden">
+      <div className="hidden lg:block flex-1 overflow-hidden">
         {nav === "terminal" && selectedInstrument && activeAccount && (
           <div className="h-full grid grid-cols-12 gap-2 p-2">
             {/* Left Watchlist */}
-            <div className="col-span-2 h-full overflow-hidden">
+            <div className="col-span-3 2xl:col-span-2 h-full overflow-hidden">
               <Watchlist
                 instruments={instruments}
                 ticks={ticks}
@@ -756,7 +768,7 @@ export default function TradingApp() {
             </div>
 
             {/* Center Chart + Positions/Orders */}
-            <div className="col-span-7 flex flex-col gap-2 h-full overflow-hidden">
+            <div className="col-span-6 2xl:col-span-7 flex flex-col gap-2 h-full overflow-hidden">
               <div className="flex-[3] min-h-[340px] overflow-hidden">
                 <CandlestickChart
                   instrument={selectedInstrument}
@@ -828,6 +840,7 @@ export default function TradingApp() {
             onUpdated={(cfg) => setSimConfig(cfg)}
           />
         )}
+      </div>
       </main>
 
       {/* ==================== MOBILE NATIVE BOTTOM NAVIGATION ==================== */}
@@ -855,7 +868,10 @@ export default function TradingApp() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setMobileTab(tab.id)}
+              onClick={() => {
+                setShowNotifs(false);
+                setMobileTab(tab.id);
+              }}
               className={`relative flex flex-col items-center justify-center gap-0.5 px-3 py-1 rounded-xl transition ${
                 isActive ? "text-terminal-accent" : "text-terminal-muted hover:text-white"
               }`}
@@ -942,6 +958,7 @@ export default function TradingApp() {
               <button
                 type="button"
                 onClick={() => setShowMobileMenu(false)}
+                aria-label="Close menu"
                 className="p-1.5 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-muted"
               >
                 <X className="w-4 h-4" />

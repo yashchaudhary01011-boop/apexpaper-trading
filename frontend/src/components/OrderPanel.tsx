@@ -452,19 +452,21 @@ export default function OrderPanel({
           </div>
         )}
 
-        <button
-          type="submit"
-          disabled={submitting || !latestTick || account.is_trading_halted}
-          className={`mt-auto w-full py-2.5 rounded-lg font-bold text-xs text-white transition disabled:opacity-50 ${
-            side === "BUY"
-              ? "bg-terminal-bull hover:bg-emerald-600"
-              : "bg-terminal-bear hover:bg-red-600"
-          }`}
-        >
-          {submitting
-            ? "Simulating Execution..."
-            : `${side === "BUY" ? "Buy / Long" : "Sell / Short"} ${instrument.base_asset}`}
-        </button>
+        <div className="sticky bottom-0 pt-2 pb-1 bg-terminal-panel">
+          <button
+            type="submit"
+            disabled={submitting || !latestTick || account.is_trading_halted}
+            className={`w-full py-3 rounded-xl font-bold text-xs text-white shadow-lg transition disabled:opacity-50 ${
+              side === "BUY"
+                ? "bg-terminal-bull hover:bg-emerald-600 shadow-emerald-950/50"
+                : "bg-terminal-bear hover:bg-red-600 shadow-red-950/50"
+            }`}
+          >
+            {submitting
+              ? "Simulating Execution..."
+              : `${side === "BUY" ? "Buy / Long" : "Sell / Short"} ${instrument.base_asset}`}
+          </button>
+        </div>
       </form>
     </div>
   );

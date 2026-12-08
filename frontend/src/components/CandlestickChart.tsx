@@ -65,6 +65,7 @@ interface Props {
   activePosition: Position | null;
   pendingOrders?: Order[];
   botSignals?: any[];
+  hideSymbolHeader?: boolean;
 }
 
 export default function CandlestickChart({
@@ -73,6 +74,7 @@ export default function CandlestickChart({
   activePosition,
   pendingOrders = [],
   botSignals = [],
+  hideSymbolHeader = false,
 }: Props) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -88,6 +90,7 @@ export default function CandlestickChart({
 
   const candlesDataRef = useRef<Candle[]>([]);
   const lastCandleRef = useRef<CandlestickData<Time> | null>(null);
+  const loadedKeyRef = useRef<string>("");
 
   const [timeframe, setTimeframe] = useState<string>("1m");
   const [chartType, setChartType] = useState<ChartType>("candles");
@@ -262,8 +265,9 @@ export default function CandlestickChart({
     setChartReady((c) => !c);
 
     const ro = new ResizeObserver(() => {
-      if (containerRef.current) {
-        chart.resize(containerRef.current.clientWidth, containerRef.current.clientHeight);
+      const el = containerRef.current;
+      if (el && el.clientWidth > 0 && el.clientHeight > 50) {
+        chart.resize(el.clientWidth, el.clientHeight);
       }
     });
     ro.observe(containerRef.current);
@@ -375,15 +379,26 @@ export default function CandlestickChart({
   // Load historical candles when symbol / timeframe / chartType changes
   useEffect(() => {
     let cancelled = false;
+    const targetKey = `${instrument.symbol}:${timeframe}`;
+    loadedKeyRef.current = "";
+    lastCandleRef.current = null;
+    candlesDataRef.current = [];
     setLoading(true);
     api
       .getCandles(instrument.symbol, timeframe, 240)
       .then((rows: Candle[]) => {
         if (cancelled) return;
         candlesDataRef.current = rows;
+        loadedKeyRef.current = targetKey;
         renderSeriesAndIndicators();
         setCandlesVersion((v) => v + 1);
-        chartRef.current?.timeScale().fitContent();
+        requestAnimationFrame(() => {
+          const el = containerRef.current;
+          if (el && el.clientWidth > 0 && el.clientHeight > 50) {
+            chartRef.current?.resize(el.clientWidth, el.clientHeight);
+          }
+          chartRef.current?.timeScale().fitContent();
+        });
       })
       .catch(() => {})
       .finally(() => {
@@ -473,7 +488,14 @@ export default function CandlestickChart({
 
   // Update live candle & Bid/Ask lines on every incoming tick
   useEffect(() => {
-    if (!latestTick || !mainSeriesRef.current || latestTick.symbol !== instrument.symbol) return;
+    if (
+      !latestTick ||
+      !mainSeriesRef.current ||
+      latestTick.symbol !== instrument.symbol ||
+      loadedKeyRef.current !== `${instrument.symbol}:${timeframe}`
+    ) {
+      return;
+    }
     const step = TF_SECONDS[timeframe] || 60;
     const ts = Math.floor(latestTick.timestamp_ms / 1000);
     const bucket = (ts - (ts % step)) as Time;
@@ -643,6 +665,7 @@ export default function CandlestickChart({
     >
       {/* Top Chart Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 border-b border-terminal-border bg-terminal-card/50">
+        {!hideSymbolHeader && (
         <div className="flex items-center gap-3">
           <div>
             <div className="flex items-center gap-2">
@@ -688,6 +711,7 @@ export default function CandlestickChart({
             </div>
           )}
         </div>
+        )}
 
         <div className="flex flex-wrap items-center gap-1.5">
           {/* Timeframes */}
@@ -870,7 +894,7 @@ export default function CandlestickChart({
                 Loading {instrument.symbol} {timeframe} candles...
               </div>
             )}
-            <div ref={containerRef} className="w-full h-full" />
+            <div ref={containerRef} className="absolute inset-0 w-full h-full" />
             <ChartDrawingLayer
               symbol={instrument.symbol}
               tool={drawingTool}
