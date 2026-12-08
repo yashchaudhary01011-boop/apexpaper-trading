@@ -12,19 +12,37 @@ class WebSocketBroadcaster:
 
     def __init__(self) -> None:
         self._connections: Dict[WebSocket, Optional[str]] = {}
+        self._admins: set[WebSocket] = set()
         self._lock = asyncio.Lock()
 
-    async def connect(self, ws: WebSocket, user_id: Optional[str] = None) -> None:
+    async def connect(self, ws: WebSocket, user_id: Optional[str] = None, is_admin: bool = False) -> None:
         await ws.accept()
         async with self._lock:
             self._connections[ws] = user_id
+            if is_admin:
+                self._admins.add(ws)
 
     async def disconnect(self, ws: WebSocket) -> None:
         async with self._lock:
             self._connections.pop(ws, None)
+            self._admins.discard(ws)
+
+    def stats(self) -> Dict[str, int]:
+        total = len(self._connections)
+        auth = sum(1 for uid in self._connections.values() if uid is not None)
+        return {
+            "total_connections": total,
+            "authenticated_users": auth,
+            "admin_connections": len(self._admins),
+            "anonymous_connections": total - auth,
+        }
 
     async def broadcast(
-        self, event_type: str, payload: Dict[str, Any], user_id: Optional[str] = None
+        self,
+        event_type: str,
+        payload: Dict[str, Any],
+        user_id: Optional[str] = None,
+        admin_only: bool = False,
     ) -> None:
         if not self._connections:
             return
@@ -33,7 +51,7 @@ class WebSocketBroadcaster:
             targets = [
                 ws
                 for ws, uid in self._connections.items()
-                if user_id is None or uid == user_id
+                if (not admin_only or ws in self._admins) and (user_id is None or uid == user_id)
             ]
 
         dead: list[WebSocket] = []

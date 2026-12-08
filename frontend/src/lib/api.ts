@@ -151,10 +151,15 @@ export const api = {
   // Closed Beta: Analytics, Feedback, Access & Admin
   getBetaAccessStatus: () =>
     request<{ invite_only_enabled: boolean; max_beta_users: number; spots_remaining: number }>("/api/beta/access/status"),
-  trackBetaEvent: (event_name: string, properties?: Record<string, any>) =>
+  trackBetaEvent: (event_name: string, properties?: Record<string, any>, object_id?: string) =>
     request<any>("/api/beta/events", {
       method: "POST",
-      body: JSON.stringify({ event_name, properties }),
+      body: JSON.stringify({ event_name, properties, object_id }),
+    }).catch(() => {}),
+  sendSessionHeartbeat: (body: { session_key: string; current_page: string; last_action: string; device: string }) =>
+    request<any>("/api/beta/session/heartbeat", {
+      method: "POST",
+      body: JSON.stringify(body),
     }).catch(() => {}),
   submitBetaFeedback: (body: {
     category: "bug" | "feature" | "feedback" | "support";
@@ -172,4 +177,18 @@ export const api = {
     request<any>("/api/beta/admin/invites", { method: "POST", body: JSON.stringify(body) }),
   revokeBetaInvite: (inviteId: string) =>
     request<any>(`/api/beta/admin/invites/${inviteId}`, { method: "DELETE" }),
+
+  // Founder Control Center (Admin-Only)
+  getFounderOverview: () => request<any>("/api/founder/overview"),
+  getFounderLiveUsers: () => request<any[]>("/api/founder/users/live"),
+  getFounderTimeline: (userId?: string) =>
+    request<any[]>(`/api/founder/timeline${userId ? `?user_id=${userId}` : ""}`),
+  getFounderUserDetail: (userId: string) => request<any>(`/api/founder/users/${userId}`),
+  founderUpdateUserStatus: (userId: string, action: "approve" | "reject" | "suspend" | "reactivate", reason = "") =>
+    request<any>(`/api/founder/users/${userId}/status`, {
+      method: "POST",
+      body: JSON.stringify({ action, reason }),
+    }),
+  getFounderSystemHealth: () => request<any>("/api/founder/system-health"),
+  getFounderAuditLogs: () => request<any[]>("/api/founder/audit-logs"),
 };

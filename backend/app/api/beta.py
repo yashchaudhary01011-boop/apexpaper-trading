@@ -10,9 +10,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, require_admin
 from app.core.database import get_db
-from app.core.monitoring import get_or_create_beta_access, record_product_event, sanitize_text
+from app.core.monitoring import get_or_create_beta_access, record_admin_audit, record_product_event, sanitize_text
 from app.market_data.manager import market_data_manager
-from app.models.beta import BetaFeedback, BetaInvite, ProductEvent, ReliabilityEvent
+from app.models.beta import BetaFeedback, BetaInvite, ProductEvent, ReliabilityEvent, UserSession
 from app.models.user import User
 
 router = APIRouter(prefix="/api/beta", tags=["beta"])
@@ -40,7 +40,15 @@ ALLOWED_EVENTS = {
 
 class TrackEventReq(BaseModel):
     event_name: str = Field(min_length=2, max_length=64)
+    object_id: Optional[str] = Field(default=None, max_length=64)
     properties: Optional[Dict[str, Any]] = None
+
+
+class HeartbeatReq(BaseModel):
+    session_key: str = Field(min_length=6, max_length=64)
+    current_page: str = Field(default="terminal", max_length=120)
+    last_action: str = Field(default="active", max_length=160)
+    device: str = Field(default="", max_length=160)
 
 
 class FeedbackReq(BaseModel):
@@ -72,9 +80,52 @@ async def track_event(
     if payload.event_name not in ALLOWED_EVENTS:
         raise HTTPException(status_code=400, detail="Unsupported event name")
     dedup = payload.event_name.startswith("first_") or payload.event_name.startswith("user_returned_") or payload.event_name.startswith("onboarding_")
-    await record_product_event(db, user.id, payload.event_name, payload.properties, dedup_once=dedup)
+    await record_product_event(
+        db,
+        user.id,
+        payload.event_name,
+        payload.properties,
+        dedup_once=dedup,
+        object_id=payload.object_id,
+    )
     await db.commit()
     return {"status": "ok", "event_name": payload.event_name}
+
+
+@router.post("/session/heartbeat")
+async def session_heartbeat(
+    payload: HeartbeatReq,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    now = datetime.now(timezone.utc)
+    res = await db.execute(
+        select(UserSession).where(
+            UserSession.session_key == payload.session_key,
+            UserSession.user_id == user.id,
+        )
+    )
+    sess = res.scalar_one_or_none()
+    if not sess:
+        sess = UserSession(
+            user_id=user.id,
+            session_key=payload.session_key,
+            current_page=sanitize_text(payload.current_page, 120),
+            last_action=sanitize_text(payload.last_action, 160),
+            device=sanitize_text(payload.device, 160),
+            is_active=True,
+            started_at=now,
+            last_heartbeat_at=now,
+        )
+        db.add(sess)
+    else:
+        sess.current_page = sanitize_text(payload.current_page, 120)
+        sess.last_action = sanitize_text(payload.last_action, 160)
+        sess.device = sanitize_text(payload.device, 160)
+        sess.is_active = True
+        sess.last_heartbeat_at = now
+    await db.commit()
+    return {"status": "ok", "last_heartbeat_at": now}
 
 
 @router.post("/feedback")
@@ -278,6 +329,7 @@ async def admin_update_beta_access(
     if payload.max_beta_users is not None:
         cfg.max_beta_users = payload.max_beta_users
     cfg.updated_at = datetime.now(timezone.utc)
+    await record_admin_audit(db, user.id, user.username, "update_beta_access", "beta_config", "default", f"invite_only={cfg.invite_only_enabled}, max={cfg.max_beta_users}")
     await db.commit()
     return {"invite_only_enabled": cfg.invite_only_enabled, "max_beta_users": cfg.max_beta_users}
 
@@ -299,6 +351,8 @@ async def admin_create_invite(
         created_by=user.username,
     )
     db.add(inv)
+    await db.flush()
+    await record_admin_audit(db, user.id, user.username, "create_invite", "invite", inv.id, f"code={inv.code}")
     await db.commit()
     await db.refresh(inv)
     return {
@@ -322,5 +376,6 @@ async def admin_revoke_invite(
     if not inv:
         raise HTTPException(status_code=404, detail="Invite not found")
     inv.is_active = False
+    await record_admin_audit(db, user.id, user.username, "revoke_invite", "invite", inv.id, f"code={inv.code}")
     await db.commit()
     return {"status": "revoked", "id": invite_id}

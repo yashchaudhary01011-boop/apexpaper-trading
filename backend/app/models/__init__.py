@@ -18,6 +18,8 @@ from app.models.beta import (
     ReliabilityEvent,
     BetaAccessConfig,
     BetaInvite,
+    UserSession,
+    AdminAuditLog,
 )
 
 __all__ = [
@@ -39,4 +41,6 @@ __all__ = [
     "ReliabilityEvent",
     "BetaAccessConfig",
     "BetaInvite",
+    "UserSession",
+    "AdminAuditLog",
 ]

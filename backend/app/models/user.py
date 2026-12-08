@@ -14,6 +14,8 @@ class User(Base):
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    role: Mapped[str] = mapped_column(String(16), default="USER", index=True)  # ADMIN | USER
+    beta_status: Mapped[str] = mapped_column(String(16), default="APPROVED", index=True)  # APPROVED | PENDING | REJECTED | SUSPENDED
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )

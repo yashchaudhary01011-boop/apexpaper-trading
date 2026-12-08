@@ -58,3 +58,25 @@ async def init_db() -> None:
                 await conn.execute(
                     text("ALTER TABLE simulator_configs ADD COLUMN mcx_premium_pct FLOAT DEFAULT 15.3")
                 )
+            u_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(users)"))).fetchall()}
+            if "role" not in u_cols:
+                await conn.execute(text("ALTER TABLE users ADD COLUMN role VARCHAR(16) DEFAULT 'USER'"))
+                await conn.execute(text("UPDATE users SET role = 'ADMIN' WHERE is_admin = 1"))
+            if "beta_status" not in u_cols:
+                await conn.execute(text("ALTER TABLE users ADD COLUMN beta_status VARCHAR(16) DEFAULT 'APPROVED'"))
+            pe_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(beta_product_events)"))).fetchall()}
+            if pe_cols and "object_id" not in pe_cols:
+                await conn.execute(text("ALTER TABLE beta_product_events ADD COLUMN object_id VARCHAR(64)"))
+            fb_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(beta_feedback)"))).fetchall()}
+            if fb_cols and "status" not in fb_cols:
+                await conn.execute(text("ALTER TABLE beta_feedback ADD COLUMN status VARCHAR(16) DEFAULT 'OPEN'"))
+        else:
+            # PostgreSQL safe idempotent column migrations
+            for stmt in (
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(16) DEFAULT 'USER'",
+                "UPDATE users SET role = 'ADMIN' WHERE is_admin = TRUE AND (role IS NULL OR role = 'USER')",
+                "ALTER TABLE users ADD COLUMN IF NOT EXISTS beta_status VARCHAR(16) DEFAULT 'APPROVED'",
+                "ALTER TABLE beta_product_events ADD COLUMN IF NOT EXISTS object_id VARCHAR(64)",
+                "ALTER TABLE beta_feedback ADD COLUMN IF NOT EXISTS status VARCHAR(16) DEFAULT 'OPEN'",
+            ):
+                await conn.execute(text(stmt))

@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal
-from app.models.beta import BetaAccessConfig, ProductEvent, ReliabilityEvent
+from app.models.beta import AdminAuditLog, BetaAccessConfig, ProductEvent, ReliabilityEvent
 
 _SECRET_RE = re.compile(r"(password|passwd|secret|bearer|token|authorization)\s*[:=]\s*\S+", re.IGNORECASE)
 
@@ -32,6 +32,7 @@ async def record_product_event(
     event_name: str,
     properties: Optional[Dict[str, Any]] = None,
     dedup_once: bool = False,
+    object_id: Optional[str] = None,
 ) -> None:
     try:
         if dedup_once:
@@ -45,9 +46,35 @@ async def record_product_event(
         ev = ProductEvent(
             user_id=user_id,
             event_name=event_name,
+            object_id=object_id[:64] if object_id else None,
             properties_json=json.dumps(properties or {}),
         )
         db.add(ev)
+        await db.flush()
+    except Exception:
+        pass
+
+
+async def record_admin_audit(
+    db: AsyncSession,
+    admin_user_id: str,
+    admin_username: str,
+    action: str,
+    target_type: str = "user",
+    target_id: str = "",
+    detail: str = "",
+) -> None:
+    try:
+        db.add(
+            AdminAuditLog(
+                admin_user_id=admin_user_id,
+                admin_username=admin_username,
+                action=action,
+                target_type=target_type,
+                target_id=str(target_id)[:64],
+                detail=sanitize_text(detail, 500),
+            )
+        )
         await db.flush()
     except Exception:
         pass

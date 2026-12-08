@@ -22,13 +22,13 @@ async def get_current_user(
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
     res = await db.execute(select(User).where(User.id == user_id))
     user = res.scalar_one_or_none()
-    if not user or not user.is_active:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found or inactive")
+    if not user or not user.is_active or user.beta_status in ("SUSPENDED", "REJECTED", "PENDING"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account inactive or beta access restricted")
     return user
 
 
 async def require_admin(user: User = Depends(get_current_user)) -> User:
-    if not user.is_admin:
+    if not (user.is_admin or user.role == "ADMIN"):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin privileges required")
     return user
 

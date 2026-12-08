@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   Activity,
   BarChart3,
@@ -161,6 +162,36 @@ export default function TradingApp() {
       refreshAccountData(activeAccountId);
     }
   }, [user, activeAccountId, refreshAccountData]);
+
+  // Active-engagement session heartbeat (does not count idle background tabs)
+  useEffect(() => {
+    if (!user) return;
+    let lastInteraction = Date.now();
+    const sessionKey = `sess-${user.id.slice(0, 8)}-${Math.random().toString(36).slice(2, 8)}`;
+    const onEngage = () => {
+      lastInteraction = Date.now();
+    };
+    window.addEventListener("pointerdown", onEngage, { passive: true });
+    window.addEventListener("keydown", onEngage, { passive: true });
+
+    const sendBeat = (action: string) => {
+      const engaged = document.visibilityState === "visible" && Date.now() - lastInteraction < 90000;
+      if (!engaged && action !== "session_started") return;
+      api.sendSessionHeartbeat({
+        session_key: sessionKey,
+        current_page: `${nav}/${mobileTab}`,
+        last_action: action,
+        device: `${window.innerWidth}x${window.innerHeight}`,
+      });
+    };
+    sendBeat("session_started");
+    const timer = setInterval(() => sendBeat("active_heartbeat"), 30000);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("pointerdown", onEngage);
+      window.removeEventListener("keydown", onEngage);
+    };
+  }, [user, nav, mobileTab]);
 
   // WebSocket live stream with auto-reconnect
   useEffect(() => {
@@ -496,6 +527,17 @@ export default function TradingApp() {
               </div>
             )}
           </div>
+
+          {user.is_admin && (
+            <Link
+              href="/founder"
+              className="hidden sm:flex items-center gap-1 px-2 py-1 rounded-md bg-terminal-accent/15 border border-terminal-accent/40 text-terminal-accent hover:bg-terminal-accent/25 text-[11px] font-bold whitespace-nowrap"
+              title="Open Founder Control Center"
+            >
+              <Shield className="w-3 h-3" />
+              <span>Founder</span>
+            </Link>
+          )}
 
           <button
             onClick={() => setShowFeedback(true)}

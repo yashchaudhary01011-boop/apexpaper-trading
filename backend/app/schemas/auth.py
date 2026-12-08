@@ -20,6 +20,8 @@ class UserResponse(BaseModel):
     email: str
     username: str
     is_admin: bool
+    role: str = "USER"
+    beta_status: str = "APPROVED"
     created_at: datetime
 
     model_config = {"from_attributes": True}

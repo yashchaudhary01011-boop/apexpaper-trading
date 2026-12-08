@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import accounts, analytics, apexpilot, auth, beta, config, market, orders, positions, trades, ws
+from app.api import accounts, analytics, apexpilot, auth, beta, config, founder, market, orders, positions, trades, ws
 from app.apexpilot.bot_runner import bot_runner
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, init_db
@@ -58,6 +58,7 @@ app.include_router(market.router)
 app.include_router(config.router)
 app.include_router(apexpilot.router)
 app.include_router(beta.router)
+app.include_router(founder.router)
 app.include_router(ws.router)
 
 

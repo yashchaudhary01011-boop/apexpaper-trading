@@ -58,6 +58,8 @@ async def register(payload: UserRegister, db: AsyncSession = Depends(get_db)):
         username=payload.username,
         hashed_password=hash_password(payload.password),
         is_admin=False,
+        role="USER",
+        beta_status="APPROVED",
     )
     db.add(user)
     await db.flush()
@@ -92,6 +94,8 @@ async def login(payload: UserLogin, db: AsyncSession = Depends(get_db)):
     user = res.scalar_one_or_none()
     if not user or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
+    if not user.is_active or user.beta_status in ("SUSPENDED", "REJECTED", "PENDING"):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Account access is {user.beta_status}")
 
     await record_product_event(db, user.id, "login_completed")
     await _track_return_milestones(db, user)
@@ -114,6 +118,8 @@ async def demo_login(db: AsyncSession = Depends(get_db)):
             username="demo_trader",
             hashed_password=hash_password("DemoTrader123!"),
             is_admin=True,
+            role="ADMIN",
+            beta_status="APPROVED",
         )
         db.add(user)
         await db.flush()

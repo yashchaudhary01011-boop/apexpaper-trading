@@ -3,9 +3,12 @@ from dataclasses import asdict
 from typing import Optional
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
+from sqlalchemy import select
+from app.core.database import AsyncSessionLocal
 from app.core.monitoring import record_reliability_event
 from app.core.security import decode_access_token
 from app.market_data.manager import market_data_manager
+from app.models.user import User
 from app.services.ws_broadcaster import ws_broadcaster
 
 router = APIRouter(tags=["websocket"])
@@ -18,7 +21,16 @@ async def websocket_stream(ws: WebSocket, token: Optional[str] = Query(default=N
         await ws.close(code=4001, reason="Invalid or expired token")
         return
 
-    await ws_broadcaster.connect(ws, user_id=user_id)
+    is_admin = False
+    if user_id:
+        async with AsyncSessionLocal() as db:
+            u = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+            if not u or not u.is_active or u.beta_status in ("SUSPENDED", "REJECTED", "PENDING"):
+                await ws.close(code=4003, reason="Account inactive or restricted")
+                return
+            is_admin = bool(u.is_admin or u.role == "ADMIN")
+
+    await ws_broadcaster.connect(ws, user_id=user_id, is_admin=is_admin)
     try:
         # Send initial market snapshot & health immediately upon connect
         await ws.send_text(
