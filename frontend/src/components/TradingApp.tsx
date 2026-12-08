@@ -350,12 +350,12 @@ export default function TradingApp() {
               <Activity className="w-4 h-4 text-terminal-accent" />
             </div>
             <span className="font-bold text-sm text-white tracking-tight">ApexPaper</span>
-            <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-400 font-semibold">
+            <span className="hidden 2xl:inline-block text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-400 font-semibold">
               SIM
             </span>
           </div>
 
-          <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1 shrink-0">
+          <nav className="hidden lg:flex items-center gap-0.5 shrink-0">
             {[
               { id: "terminal" as const, label: "Terminal", icon: ChartIcon },
               { id: "apexpilot" as const, label: "ApexPilot AI", icon: Bot },
@@ -427,7 +427,7 @@ export default function TradingApp() {
                 <span className="text-terminal-muted mr-1">Balance:</span>
                 <span>${liveAccount.balance.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
               </div>
-              <div className="hidden xl:block">
+              <div className="hidden 2xl:block">
                 <span className="text-terminal-muted mr-1">BP:</span>
                 <span className="text-terminal-accent">
                   ${liveAccount.buying_power.toLocaleString(undefined, { maximumFractionDigits: 0 })}
