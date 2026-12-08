@@ -13,8 +13,15 @@ from app.market_data.base import (
 
 logger = logging.getLogger(__name__)
 
-YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart"
-HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ApexPaper/1.0"}
+YAHOO_HOSTS = [
+    "https://query1.finance.yahoo.com/v8/finance/chart",
+    "https://query2.finance.yahoo.com/v8/finance/chart",
+]
+FX_API_URL = "https://open.er-api.com/v6/latest/USD"
+HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
+    "Accept": "application/json",
+}
 
 TF_TO_YAHOO = {
     "1m": ("1m", "1d"),
@@ -54,7 +61,6 @@ FALLBACK_MULTI_ASSET_PRICES = {
     "AUD-USD": 0.651,
 }
 
-
 MCX_INR_UNIT_FACTORS = {
     "GOLD-MCX": 10.0 / 31.1034768,      # USD/oz -> INR/10g
     "GOLDM-MCX": 10.0 / 31.1034768,     # USD/oz -> INR/10g
@@ -76,8 +82,10 @@ class YahooMultiAssetProvider(BaseMarketDataProvider):
 
     def __init__(self) -> None:
         self._last_prices: Dict[str, float] = dict(FALLBACK_MULTI_ASSET_PRICES)
+        self._last_ticks: Dict[str, NormalizedTick] = {}
         self._usdinr_rate: float = 84.55
         self.mcx_premium_pct: float = 15.3
+        self._host_idx = 0
 
     def _determine_feed_status(self, instrument: Instrument) -> tuple[str, str]:
         ist_now = datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)
@@ -87,7 +95,7 @@ class YahooMultiAssetProvider(BaseMarketDataProvider):
         if instrument.exchange == "MCX" and instrument.quote_asset == "INR":
             return (
                 "DERIVED",
-                "Derived from international futures (Yahoo) + USD/INR + MCX domestic premium",
+                "Derived from international futures + USD/INR + MCX domestic premium",
             )
         if instrument.exchange in ("NSE", "BSE"):
             is_open = wd < 5 and (9 * 60 + 15) <= mins <= (15 * 60 + 30)
@@ -96,12 +104,9 @@ class YahooMultiAssetProvider(BaseMarketDataProvider):
             return ("DELAYED", "Polled via Yahoo Finance (delayed/non-exchange feed)")
         if instrument.asset_class == "forex":
             if wd >= 5:
-                return ("MARKET CLOSED", "Forex weekend close; last quote via Yahoo")
-            return ("DELAYED", "Polled via Yahoo Finance (4s interval)")
-        return (
-            "DELAYED",
-            "Polled via Yahoo Finance",
-        )
+                return ("MARKET CLOSED", "Forex weekend close; last quote via FX feed")
+            return ("DELAYED", "Polled via FX / Yahoo Finance feed")
+        return ("DELAYED", "Polled via Yahoo Finance")
 
     def _quote_multiplier(self, instrument: Instrument) -> float:
         if instrument.exchange == "MCX" and instrument.quote_asset == "INR":
@@ -115,14 +120,65 @@ class YahooMultiAssetProvider(BaseMarketDataProvider):
     async def _fetch_chart_payload(
         self, client: httpx.AsyncClient, provider_symbol: str, interval: str, range_str: str
     ) -> dict:
-        url = f"{YAHOO_CHART_URL}/{provider_symbol}"
-        resp = await client.get(
-            url,
-            params={"interval": interval, "range": range_str},
-            headers=HEADERS,
-        )
-        resp.raise_for_status()
-        return resp.json()
+        last_exc: Exception | None = None
+        for i in range(len(YAHOO_HOSTS)):
+            base = YAHOO_HOSTS[(self._host_idx + i) % len(YAHOO_HOSTS)]
+            url = f"{base}/{provider_symbol}"
+            try:
+                resp = await client.get(
+                    url,
+                    params={"interval": interval, "range": range_str},
+                    headers=HEADERS,
+                )
+                if resp.status_code == 429:
+                    self._host_idx = (self._host_idx + 1) % len(YAHOO_HOSTS)
+                    continue
+                resp.raise_for_status()
+                return resp.json()
+            except Exception as exc:
+                last_exc = exc
+        raise last_exc or RuntimeError("Yahoo chart fetch failed")
+
+    async def _fetch_fx_rates(self, client: httpx.AsyncClient) -> Dict[str, float]:
+        """Fetch live FX rates from open.er-api.com (cloud-friendly, 1 request for all FX pairs)."""
+        try:
+            resp = await client.get(FX_API_URL, headers=HEADERS)
+            resp.raise_for_status()
+            rates = resp.json().get("rates", {})
+            out: Dict[str, float] = {}
+            if rates.get("INR"):
+                out["USD-INR"] = float(rates["INR"])
+                self._usdinr_rate = out["USD-INR"]
+            if rates.get("JPY"):
+                out["USD-JPY"] = float(rates["JPY"])
+            if rates.get("EUR"):
+                out["EUR-USD"] = 1.0 / float(rates["EUR"])
+            if rates.get("GBP"):
+                out["GBP-USD"] = 1.0 / float(rates["GBP"])
+            if rates.get("AUD"):
+                out["AUD-USD"] = 1.0 / float(rates["AUD"])
+            return out
+        except Exception:
+            return {}
+
+    async def _fetch_gold_spot_fallback(self, client: httpx.AsyncClient) -> float | None:
+        """Use PAXG-USD (1 troy oz Gold proxy) from Coinbase/Binance if Yahoo GC=F is 429'd."""
+        for url in (
+            "https://api.coinbase.com/v2/prices/PAXG-USD/spot",
+            "https://api.binance.com/api/v3/ticker/price?symbol=PAXGUSDT",
+        ):
+            try:
+                r = await client.get(url, timeout=5.0)
+                if r.status_code != 200:
+                    continue
+                d = r.json()
+                if "data" in d and "amount" in d["data"]:
+                    return float(d["data"]["amount"])
+                if "price" in d:
+                    return float(d["price"])
+            except Exception:
+                continue
+        return None
 
     async def fetch_historical_candles(
         self, instrument: Instrument, timeframe: str, limit: int = 200
@@ -189,14 +245,49 @@ class YahooMultiAssetProvider(BaseMarketDataProvider):
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
 
         async with httpx.AsyncClient(timeout=10.0) as client:
-            async def fetch_one(inst: Instrument):
+            # 1. Batch FX rates in 1 request
+            fx_rates = await self._fetch_fx_rates(client)
+            gold_spot_backup: float | None = None
+
+            # Deduplicate underlying Yahoo fetches (e.g. GOLD-MCX, GOLDM-MCX, MCX-GOLD all use GC=F!)
+            yahoo_cache: Dict[str, dict] = {}
+
+            for inst in instruments:
+                # Use FX API directly for forex pairs if available
+                if inst.symbol in fx_rates:
+                    price = fx_rates[inst.symbol]
+                    self._last_prices[inst.symbol] = price
+                    spread = max(inst.tick_size, price * 0.0002)
+                    status_str, note_str = self._determine_feed_status(inst)
+                    tick = NormalizedTick(
+                        symbol=inst.symbol,
+                        provider="open_er_api",
+                        price=round(price, inst.price_precision),
+                        bid=round(price - spread / 2, inst.price_precision),
+                        ask=round(price + spread / 2, inst.price_precision),
+                        change_24h_pct=0.0,
+                        timestamp_ms=now_ms,
+                        is_live=False,
+                        feed_status=status_str,
+                        source_note=note_str,
+                    )
+                    self._last_ticks[inst.symbol] = tick
+                    snapshots[inst.symbol] = tick
+                    continue
+
                 try:
-                    data = await self._fetch_chart_payload(client, inst.provider_symbol, "1m", "1d")
-                    meta = data["chart"]["result"][0]["meta"]
+                    if inst.provider_symbol in yahoo_cache:
+                        meta = yahoo_cache[inst.provider_symbol]
+                    else:
+                        data = await self._fetch_chart_payload(client, inst.provider_symbol, "1m", "1d")
+                        meta = data["chart"]["result"][0]["meta"]
+                        yahoo_cache[inst.provider_symbol] = meta
+                        await asyncio.sleep(0.15)  # Stagger requests to prevent cloud 429
+
                     raw_price = float(meta.get("regularMarketPrice") or 0)
                     raw_prev = float(meta.get("chartPreviousClose") or raw_price)
                     if raw_price <= 0:
-                        return
+                        raise ValueError("Empty regularMarketPrice")
                     if inst.symbol == "USD-INR":
                         self._usdinr_rate = raw_price
                     mult = self._quote_multiplier(inst)
@@ -206,7 +297,7 @@ class YahooMultiAssetProvider(BaseMarketDataProvider):
                     chg = ((price - prev_close) / prev_close * 100.0) if prev_close > 0 else 0.0
                     spread = max(inst.tick_size, price * 0.0002)
                     status_str, note_str = self._determine_feed_status(inst)
-                    snapshots[inst.symbol] = NormalizedTick(
+                    tick = NormalizedTick(
                         symbol=inst.symbol,
                         provider=self.name,
                         price=round(price, inst.price_precision),
@@ -221,24 +312,55 @@ class YahooMultiAssetProvider(BaseMarketDataProvider):
                         feed_status=status_str,
                         source_note=note_str,
                     )
+                    self._last_ticks[inst.symbol] = tick
+                    snapshots[inst.symbol] = tick
                 except Exception:
-                    # Fallback snapshot marked STALE / is_live=False if external quote fails
-                    p = self._last_prices.get(inst.symbol, 100.0)
-                    spread = max(inst.tick_size, p * 0.0003)
-                    snapshots[inst.symbol] = NormalizedTick(
-                        symbol=inst.symbol,
-                        provider="multi_asset_fallback",
-                        price=round(p, inst.price_precision),
-                        bid=round(p - spread / 2, inst.price_precision),
-                        ask=round(p + spread / 2, inst.price_precision),
-                        change_24h_pct=0.0,
-                        timestamp_ms=now_ms,
-                        is_live=False,
-                        feed_status="DISCONNECTED",
-                        source_note="External quote unavailable; fallback price",
-                    )
+                    # Gold spot backup via PAXG-USD if Yahoo GC=F is rate-limited
+                    if inst.provider_symbol == "GC=F":
+                        if gold_spot_backup is None:
+                            gold_spot_backup = await self._fetch_gold_spot_fallback(client)
+                        if gold_spot_backup:
+                            mult = self._quote_multiplier(inst)
+                            price = gold_spot_backup * mult
+                            self._last_prices[inst.symbol] = price
+                            spread = max(inst.tick_size, price * 0.0003)
+                            status_str, note_str = self._determine_feed_status(inst)
+                            tick = NormalizedTick(
+                                symbol=inst.symbol,
+                                provider="paxg_gold_proxy",
+                                price=round(price, inst.price_precision),
+                                bid=round(price - spread / 2, inst.price_precision),
+                                ask=round(price + spread / 2, inst.price_precision),
+                                change_24h_pct=0.0,
+                                timestamp_ms=now_ms,
+                                is_live=False,
+                                feed_status=status_str,
+                                source_note="Derived via PAXG gold spot + USD/INR + MCX premium",
+                            )
+                            self._last_ticks[inst.symbol] = tick
+                            snapshots[inst.symbol] = tick
+                            continue
 
-            await asyncio.gather(*(fetch_one(inst) for inst in instruments))
+                    # Keep last successful tick if fresh (< 5 min) instead of flashing DISCONNECTED on 1 transient error
+                    prev_tick = self._last_ticks.get(inst.symbol)
+                    if prev_tick and (now_ms - prev_tick.timestamp_ms) < 300_000:
+                        snapshots[inst.symbol] = prev_tick
+                    else:
+                        p = self._last_prices.get(inst.symbol, 100.0)
+                        spread = max(inst.tick_size, p * 0.0003)
+                        snapshots[inst.symbol] = NormalizedTick(
+                            symbol=inst.symbol,
+                            provider="multi_asset_fallback",
+                            price=round(p, inst.price_precision),
+                            bid=round(p - spread / 2, inst.price_precision),
+                            ask=round(p + spread / 2, inst.price_precision),
+                            change_24h_pct=0.0,
+                            timestamp_ms=now_ms,
+                            is_live=False,
+                            feed_status="DISCONNECTED",
+                            source_note="External quote unavailable; fallback price",
+                        )
+
         return snapshots
 
     async def stream_ticks(self, instruments: List[Instrument]) -> AsyncIterator[NormalizedTick]:
@@ -246,4 +368,4 @@ class YahooMultiAssetProvider(BaseMarketDataProvider):
             snapshots = await self.fetch_initial_snapshots(instruments)
             for tick in snapshots.values():
                 yield tick
-            await asyncio.sleep(4.0)
+            await asyncio.sleep(20.0)
