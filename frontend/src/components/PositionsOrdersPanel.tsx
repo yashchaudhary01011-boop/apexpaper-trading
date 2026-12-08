@@ -94,17 +94,17 @@ export default function PositionsOrdersPanel({
         <div className="flex items-center gap-1 overflow-x-auto no-scrollbar w-full md:w-auto">
           <button
             onClick={() => setTab("positions")}
-            className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap transition ${
+            className={`px-2 py-1 text-[11px] sm:text-xs font-medium rounded-md whitespace-nowrap transition ${
               tab === "positions"
                 ? "bg-terminal-hover text-white"
                 : "text-terminal-muted hover:text-white"
             }`}
           >
-            Open Positions ({positions.length})
+            Positions ({positions.length})
           </button>
           <button
             onClick={() => setTab("orders")}
-            className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap transition ${
+            className={`px-2 py-1 text-[11px] sm:text-xs font-medium rounded-md whitespace-nowrap transition ${
               tab === "orders"
                 ? "bg-terminal-hover text-white"
                 : "text-terminal-muted hover:text-white"
@@ -114,23 +114,23 @@ export default function PositionsOrdersPanel({
           </button>
           <button
             onClick={() => setTab("order_history")}
-            className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap transition ${
+            className={`px-2 py-1 text-[11px] sm:text-xs font-medium rounded-md whitespace-nowrap transition ${
               tab === "order_history"
                 ? "bg-terminal-hover text-white"
                 : "text-terminal-muted hover:text-white"
             }`}
           >
-            Order History ({orders.length})
+            Orders ({orders.length})
           </button>
           <button
             onClick={() => setTab("history")}
-            className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap transition ${
+            className={`px-2 py-1 text-[11px] sm:text-xs font-medium rounded-md whitespace-nowrap transition ${
               tab === "history"
                 ? "bg-terminal-hover text-white"
                 : "text-terminal-muted hover:text-white"
             }`}
           >
-            Closed Trades ({trades.length})
+            Closed ({trades.length})
           </button>
         </div>
 
@@ -629,7 +629,7 @@ export default function PositionsOrdersPanel({
                   </div>
                   <div className="flex items-center justify-between text-[11px] font-mono text-terminal-muted">
                     <span>Qty {t.quantity}</span>
-                    <span>${fmtPrice(t.entry_price)} → ${fmtPrice(t.exit_price)}</span>
+                    <span>{quoteSym(t.symbol)}{fmtPrice(t.entry_price)} → {quoteSym(t.symbol)}{fmtPrice(t.exit_price)}</span>
                   </div>
                 </div>
               ))

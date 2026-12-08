@@ -392,13 +392,15 @@ export default function CandlestickChart({
         loadedKeyRef.current = targetKey;
         renderSeriesAndIndicators();
         setCandlesVersion((v) => v + 1);
-        requestAnimationFrame(() => {
+        const refit = () => {
           const el = containerRef.current;
           if (el && el.clientWidth > 0 && el.clientHeight > 50) {
             chartRef.current?.resize(el.clientWidth, el.clientHeight);
           }
           chartRef.current?.timeScale().fitContent();
-        });
+        };
+        requestAnimationFrame(refit);
+        setTimeout(refit, 120);
       })
       .catch(() => {})
       .finally(() => {
