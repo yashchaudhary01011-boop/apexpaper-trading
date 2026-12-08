@@ -10,22 +10,10 @@ os.environ["ENABLE_SIMULATED_FALLBACK"] = "true"
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-from app.core.database import Base, engine
 from app.engine.execution import execution_engine
 from app.main import app
 from app.market_data.base import NormalizedTick
 from app.market_data.manager import market_data_manager
-
-
-@pytest.fixture(scope="session", autouse=True)
-async def setup_db():
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.drop_all)
-        await conn.run_sync(Base.metadata.create_all)
-    yield
-    await engine.dispose()
-    if os.path.exists("test_paper_trading.db"):
-        os.remove("test_paper_trading.db")
 
 
 def seed_fresh_tick(symbol: str = "BTC-USD", price: float = 95000.0):

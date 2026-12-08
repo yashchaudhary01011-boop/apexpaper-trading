@@ -4,7 +4,9 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   Activity,
   BarChart3,
+  Bell,
   BookOpen,
+  Bot,
   CandlestickChart as ChartIcon,
   LogOut,
   Settings,
@@ -34,8 +36,9 @@ import AnalyticsView from "@/components/AnalyticsView";
 import JournalView from "@/components/JournalView";
 import PortfolioView from "@/components/PortfolioView";
 import SettingsView from "@/components/SettingsView";
+import ApexPilotView from "@/components/ApexPilotView";
 
-type NavTab = "terminal" | "portfolio" | "analytics" | "journal" | "settings";
+type NavTab = "terminal" | "apexpilot" | "portfolio" | "analytics" | "journal" | "settings";
 
 export default function TradingApp() {
   const [user, setUser] = useState<User | null>(null);
@@ -54,6 +57,10 @@ export default function TradingApp() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [trades, setTrades] = useState<Trade[]>([]);
   const [simConfig, setSimConfig] = useState<SimulatorConfig | null>(null);
+  const [botSignals, setBotSignals] = useState<any[]>([]);
+  const [notifications, setNotifications] = useState<any[]>([]);
+  const [showNotifs, setShowNotifs] = useState(false);
+  const [toast, setToast] = useState<{ title: string; message: string } | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const activeAccountIdRef = useRef<string>("");
@@ -94,8 +101,15 @@ export default function TradingApp() {
   // Load initial data after login
   useEffect(() => {
     if (!user) return;
-    Promise.all([api.getInstruments(), api.getAccounts(), api.getConfig(), api.getMarketHealth()])
-      .then(([insts, accs, cfg, h]) => {
+    Promise.all([
+      api.getInstruments(),
+      api.getAccounts(),
+      api.getConfig(),
+      api.getMarketHealth(),
+      api.getBotSignals().catch(() => []),
+      api.getBotNotifications().catch(() => []),
+    ])
+      .then(([insts, accs, cfg, h, sigs, notifs]) => {
         setInstruments(insts);
         const initTicks: Record<string, MarketTick> = {};
         for (const i of insts) {
@@ -105,6 +119,8 @@ export default function TradingApp() {
         setSimConfig(cfg);
         setHealth(h);
         setAccounts(accs);
+        setBotSignals(sigs);
+        setNotifications(notifs);
         if (accs.length > 0) {
           setActiveAccountId(accs[0].id);
         }
@@ -166,6 +182,14 @@ export default function TradingApp() {
             if (targetId && msg.data.account_id === targetId) {
               refreshAccountData(targetId);
             }
+          } else if (msg.type === "bot_signal") {
+            setBotSignals((prev) => [msg.data, ...prev].slice(0, 100));
+          } else if (msg.type === "bot_notification") {
+            setNotifications((prev) =>
+              prev.some((n) => n.id === msg.data.id) ? prev : [msg.data, ...prev].slice(0, 50)
+            );
+            setToast({ title: msg.data.title, message: msg.data.message });
+            setTimeout(() => setToast(null), 5000);
           }
         } catch {
           // ignore
@@ -303,6 +327,7 @@ export default function TradingApp() {
             {(
               [
                 { id: "terminal", label: "Terminal", icon: ChartIcon },
+                { id: "apexpilot", label: "ApexPilot AI", icon: Bot },
                 { id: "portfolio", label: "Portfolio", icon: Wallet },
                 { id: "analytics", label: "Analytics", icon: BarChart3 },
                 { id: "journal", label: "Journal", icon: BookOpen },
@@ -382,6 +407,40 @@ export default function TradingApp() {
             </span>
           </div>
 
+          <div className="relative">
+            <button
+              onClick={() => {
+                setShowNotifs((v) => !v);
+                api.markNotificationsRead().catch(() => {});
+                setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+              }}
+              className="relative p-1.5 rounded-md bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-white"
+              title="ApexPilot Notifications"
+            >
+              <Bell className="w-3.5 h-3.5" />
+              {notifications.some((n) => !n.is_read) && (
+                <span className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-terminal-accent" />
+              )}
+            </button>
+            {showNotifs && (
+              <div className="absolute right-0 mt-1.5 w-80 z-50 bg-terminal-panel border border-terminal-border rounded-lg shadow-2xl p-2 space-y-1.5 max-h-80 overflow-y-auto text-xs">
+                <div className="font-bold text-white px-1 pb-1 border-b border-terminal-border">
+                  ApexPilot Notifications
+                </div>
+                {notifications.length === 0 ? (
+                  <div className="text-terminal-muted p-3 text-center">No notifications yet.</div>
+                ) : (
+                  notifications.map((n) => (
+                    <div key={n.id} className="p-2 rounded bg-terminal-bg border border-terminal-border/60">
+                      <div className="font-semibold text-white">{n.title}</div>
+                      <div className="text-[11px] text-terminal-muted">{n.message}</div>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
           <button
             onClick={() => {
               setToken(null);
@@ -443,6 +502,7 @@ export default function TradingApp() {
                       o.symbol === selectedSymbol &&
                       (o.status === "PENDING" || o.status === "PARTIALLY_FILLED")
                   )}
+                  botSignals={botSignals}
                 />
               </div>
               <div className="flex-[2] min-h-[210px] overflow-hidden">
@@ -471,6 +531,16 @@ export default function TradingApp() {
           </div>
         )}
 
+        {nav === "apexpilot" && activeAccount && (
+          <ApexPilotView
+            activeAccount={liveAccount || activeAccount}
+            onSelectSymbolAndOpenChart={(sym) => {
+              setSelectedSymbol(sym);
+              setNav("terminal");
+            }}
+          />
+        )}
+
         {nav === "portfolio" && activeAccount && (
           <PortfolioView
             accounts={accounts}
@@ -494,6 +564,13 @@ export default function TradingApp() {
           />
         )}
       </main>
+
+      {toast && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-terminal-panel border border-terminal-accent rounded-lg shadow-2xl p-3 text-xs">
+          <div className="font-bold text-white">{toast.title}</div>
+          <div className="text-terminal-muted mt-0.5">{toast.message}</div>
+        </div>
+      )}
     </div>
   );
 }

@@ -3,7 +3,8 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import accounts, analytics, auth, config, market, orders, positions, trades, ws
+from app.api import accounts, analytics, apexpilot, auth, config, market, orders, positions, trades, ws
+from app.apexpilot.bot_runner import bot_runner
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, init_db
 from app.engine.execution import execution_engine, get_or_create_sim_config
@@ -24,7 +25,9 @@ async def lifespan(app: FastAPI):
         market_data_manager.set_mcx_premium_pct(cfg.mcx_premium_pct)
     market_data_manager.register_tick_callback(execution_engine.on_market_tick)
     await market_data_manager.start()
+    await bot_runner.start()
     yield
+    await bot_runner.stop()
     await market_data_manager.stop()
 
 
@@ -51,6 +54,7 @@ app.include_router(trades.router)
 app.include_router(analytics.router)
 app.include_router(market.router)
 app.include_router(config.router)
+app.include_router(apexpilot.router)
 app.include_router(ws.router)
 
 

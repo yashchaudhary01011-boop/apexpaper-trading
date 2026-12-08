@@ -64,6 +64,7 @@ interface Props {
   latestTick: MarketTick | null;
   activePosition: Position | null;
   pendingOrders?: Order[];
+  botSignals?: any[];
 }
 
 export default function CandlestickChart({
@@ -71,6 +72,7 @@ export default function CandlestickChart({
   latestTick,
   activePosition,
   pendingOrders = [],
+  botSignals = [],
 }: Props) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -609,7 +611,24 @@ export default function CandlestickChart({
         })
       );
     }
-  }, [activePosition, pendingOrders, instrument.symbol, chartType, chartReady]);
+
+    // Plot ApexPilot Bot BUY/SELL markers on chart
+    try {
+      const symSignals = (botSignals || [])
+        .filter((s) => s.symbol === instrument.symbol && s.bar_time > 0)
+        .sort((a, b) => a.bar_time - b.bar_time)
+        .map((s) => ({
+          time: s.bar_time as Time,
+          position: s.side === "BUY" ? ("belowBar" as const) : ("aboveBar" as const),
+          color: s.side === "BUY" ? "#10B981" : "#EF4444",
+          shape: s.side === "BUY" ? ("arrowUp" as const) : ("arrowDown" as const),
+          text: `${s.bot_name}: ${s.side} (${s.timeframe})`,
+        }));
+      series.setMarkers(symSignals);
+    } catch {
+      // ignore if series does not support markers
+    }
+  }, [activePosition, pendingOrders, botSignals, instrument.symbol, chartType, chartReady]);
 
   const prec = instrument.price_precision;
   const price = latestTick?.price ?? legend?.c ?? 0;

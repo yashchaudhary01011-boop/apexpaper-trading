@@ -98,4 +98,51 @@ export const api = {
   getConfig: () => request<any>("/api/config"),
   updateConfig: (body: any) =>
     request<any>("/api/config", { method: "PATCH", body: JSON.stringify(body) }),
+
+  // ApexPilot AI
+  getPrebuiltStrategies: () => request<any[]>("/api/apexpilot/prebuilt"),
+  parseStrategyPrompt: (body: any) =>
+    request<any>("/api/apexpilot/ai/parse", { method: "POST", body: JSON.stringify(body) }),
+  getStrategies: () => request<any[]>("/api/apexpilot/strategies"),
+  createStrategy: (body: any) =>
+    request<any>("/api/apexpilot/strategies", { method: "POST", body: JSON.stringify(body) }),
+  updateStrategy: (strategyId: string, body: any) =>
+    request<any>(`/api/apexpilot/strategies/${strategyId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    }),
+  getStrategyVersions: (strategyId: string) =>
+    request<any[]>(`/api/apexpilot/strategies/${strategyId}/versions`),
+  runBacktest: (body: any) =>
+    request<any>("/api/apexpilot/backtest", { method: "POST", body: JSON.stringify(body) }),
+  getBacktests: (strategyId?: string) =>
+    request<any[]>(`/api/apexpilot/backtests${strategyId ? `?strategy_id=${strategyId}` : ""}`),
+  getPairsCompatibility: (timeframe = "15m") =>
+    request<any[]>(`/api/apexpilot/pairs/compatibility?timeframe=${timeframe}`),
+  getBots: () => request<any[]>("/api/apexpilot/bots"),
+  createBot: (body: any) =>
+    request<any>("/api/apexpilot/bots", { method: "POST", body: JSON.stringify(body) }),
+  updateBot: (botId: string, body: any) =>
+    request<any>(`/api/apexpilot/bots/${botId}`, { method: "PATCH", body: JSON.stringify(body) }),
+  botAction: (botId: string, action: string) =>
+    request<any>(`/api/apexpilot/bots/${botId}/action`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    }),
+  deleteBot: (botId: string) =>
+    request<any>(`/api/apexpilot/bots/${botId}`, { method: "DELETE" }),
+  emergencyStopAll: () =>
+    request<any>("/api/apexpilot/bots/emergency-stop-all", { method: "POST" }),
+  askBotAssistant: (botId: string, question: string) =>
+    request<any>(`/api/apexpilot/bots/${botId}/assistant`, {
+      method: "POST",
+      body: JSON.stringify({ question }),
+    }),
+  getBotSignals: (symbol?: string) =>
+    request<any[]>(`/api/apexpilot/signals${symbol ? `?symbol=${symbol}` : ""}`),
+  getBotNotifications: () => request<any[]>("/api/apexpilot/notifications"),
+  markNotificationsRead: () =>
+    request<any>("/api/apexpilot/notifications/read-all", { method: "POST" }),
+  getApexPilotDashboard: (accountId?: string) =>
+    request<any>(`/api/apexpilot/dashboard${accountId ? `?account_id=${accountId}` : ""}`),
 };

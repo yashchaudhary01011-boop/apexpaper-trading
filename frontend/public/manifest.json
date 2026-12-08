@@ -1,10 +1,27 @@
 {
+  "id": "com.apexpaper.simulator",
   "name": "ApexPaper Trading Simulator",
   "short_name": "ApexPaper",
-  "description": "Live Market Paper Trading & Simulation Platform (Virtual Funds Only)",
+  "description": "Live Market Paper Trading & ApexPilot AI Simulator (Virtual Funds Only)",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
   "background_color": "#0B0E14",
   "theme_color": "#0B0E14",
-  "orientation": "any"
+  "orientation": "any",
+  "categories": ["finance", "education"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
 }

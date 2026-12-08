@@ -4,6 +4,14 @@ from app.models.order import Order, Fill
 from app.models.position import Position
 from app.models.trade import Trade
 from app.models.simulator_config import SimulatorConfig
+from app.models.apexpilot import (
+    Strategy,
+    StrategyVersion,
+    BacktestRun,
+    TradingBot,
+    BotSignal,
+    BotNotification,
+)
 
 __all__ = [
     "User",
@@ -13,4 +21,10 @@ __all__ = [
     "Position",
     "Trade",
     "SimulatorConfig",
+    "Strategy",
+    "StrategyVersion",
+    "BacktestRun",
+    "TradingBot",
+    "BotSignal",
+    "BotNotification",
 ]
