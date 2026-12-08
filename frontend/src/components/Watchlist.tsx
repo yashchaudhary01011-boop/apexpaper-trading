@@ -136,14 +136,28 @@ export default function Watchlist({ instruments, ticks, selectedSymbol, onSelect
                 </div>
               </div>
               <div className="text-right font-mono text-xs text-terminal-text">
-                {tick ? `${cSym}${tick.price.toFixed(inst.price_precision)}` : "—"}
+                {tick
+                  ? `${cSym}${tick.price.toLocaleString(undefined, {
+                      minimumFractionDigits: Math.min(inst.price_precision, 2),
+                      maximumFractionDigits: inst.price_precision,
+                    })}`
+                  : "—"}
               </div>
-              <div
-                className={`text-right font-mono text-xs font-medium ${
-                  chg >= 0 ? "text-terminal-bull" : "text-terminal-bear"
-                }`}
-              >
-                {tick ? `${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%` : "—"}
+              <div className="text-right font-mono text-[11px] font-semibold">
+                {tick ? (
+                  <span
+                    className={`inline-block px-1.5 py-0.5 rounded ${
+                      chg >= 0
+                        ? "bg-emerald-500/10 text-terminal-bull"
+                        : "bg-red-500/10 text-terminal-bear"
+                    }`}
+                  >
+                    {chg >= 0 ? "+" : ""}
+                    {chg.toFixed(2)}%
+                  </span>
+                ) : (
+                  "—"
+                )}
               </div>
             </button>
           );

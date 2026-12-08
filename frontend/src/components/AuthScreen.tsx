@@ -81,16 +81,27 @@ export default function AuthScreen({ onAuthenticated }: Props) {
             <div className="space-y-3 text-xs text-terminal-text">
               <div className="flex items-center gap-2.5">
                 <Zap className="w-4 h-4 text-terminal-bull shrink-0" />
-                <span>Live WebSocket ticks, bid/ask &amp; multi-timeframe candlesticks</span>
+                <span>Live Crypto WebSockets + NSE/BSE, MCX Futures &amp; Forex</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <ShieldCheck className="w-4 h-4 text-terminal-accent shrink-0" />
-                <span>Market, Limit, Stop, Stop-Limit, SL/TP &amp; Trailing Stops</span>
+                <span>ApexPilot AI: Hinglish Strategy Builder, Backtester &amp; Bots</span>
               </div>
               <div className="flex items-center gap-2.5">
                 <Activity className="w-4 h-4 text-terminal-warn shrink-0" />
                 <span>Full Analytics, R-Multiple Journal &amp; Drawdown Protection</span>
               </div>
+            </div>
+
+            <div className="mt-6 flex flex-wrap gap-1.5 text-[10px] font-mono">
+              {["BTC-USD LIVE", "GOLD-MCX INR", "NIFTY50", "EUR-USD", "15 AI BOTS"].map((tag) => (
+                <span
+                  key={tag}
+                  className="px-2 py-1 rounded bg-terminal-bg/80 border border-terminal-border text-terminal-muted"
+                >
+                  {tag}
+                </span>
+              ))}
             </div>
           </div>
 

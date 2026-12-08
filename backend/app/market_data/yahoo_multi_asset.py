@@ -18,6 +18,25 @@ YAHOO_HOSTS = [
     "https://query2.finance.yahoo.com/v8/finance/chart",
 ]
 FX_API_URL = "https://open.er-api.com/v6/latest/USD"
+TV_INDIA_SCAN = "https://scanner.tradingview.com/india/scan"
+TV_FUTURES_SCAN = "https://scanner.tradingview.com/futures/scan"
+
+TV_TICKER_MAP = {
+    "RELIANCE.NS": "NSE:RELIANCE",
+    "TCS.NS": "NSE:TCS",
+    "HDFCBANK.NS": "NSE:HDFCBANK",
+    "INFY.NS": "NSE:INFY",
+    "ICICIBANK.NS": "NSE:ICICIBANK",
+    "NIFTY50": "NSE:NIFTY",
+    "BANKNIFTY": "NSE:BANKNIFTY",
+    "SENSEX": "BSE:SENSEX",
+    "GC=F": "COMEX:GC1!",
+    "SI=F": "COMEX:SI1!",
+    "CL=F": "NYMEX:CL1!",
+    "NG=F": "NYMEX:NG1!",
+    "HG=F": "COMEX:HG1!",
+    "ALI=F": "COMEX:ALI1!",
+}
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
     "Accept": "application/json",
@@ -240,16 +259,42 @@ class YahooMultiAssetProvider(BaseMarketDataProvider):
             candles = [agg[k] for k in sorted(agg.keys())]
         return candles[-limit:]
 
+    async def _fetch_tv_batch_quotes(self, client: httpx.AsyncClient) -> Dict[str, dict]:
+        """Batch-fetch NSE/BSE and Commodity Futures in 2 cloud-safe POST requests."""
+        out: Dict[str, dict] = {}
+        india_tickers = [v for k, v in TV_TICKER_MAP.items() if v.startswith(("NSE:", "BSE:"))]
+        fut_tickers = [v for k, v in TV_TICKER_MAP.items() if v.startswith(("COMEX:", "NYMEX:"))]
+        cols = ["close", "change", "high", "low", "volume"]
+        for url, tickers in ((TV_INDIA_SCAN, india_tickers), (TV_FUTURES_SCAN, fut_tickers)):
+            try:
+                r = await client.post(url, json={"symbols": {"tickers": tickers}, "columns": cols}, headers=HEADERS, timeout=8.0)
+                if r.status_code != 200:
+                    continue
+                for row in r.json().get("data", []):
+                    d = row.get("d", [])
+                    if len(d) >= 4 and d[0] is not None:
+                        out[row["s"]] = {
+                            "price": float(d[0]),
+                            "change": float(d[1] or 0.0),
+                            "high": float(d[2] or d[0]),
+                            "low": float(d[3] or d[0]),
+                            "volume": float(d[4] or 0.0) if len(d) > 4 and d[4] is not None else 0.0,
+                        }
+            except Exception:
+                continue
+        return out
+
     async def fetch_initial_snapshots(self, instruments: List[Instrument]) -> Dict[str, NormalizedTick]:
         snapshots: Dict[str, NormalizedTick] = {}
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
 
         async with httpx.AsyncClient(timeout=10.0) as client:
-            # 1. Batch FX rates in 1 request
-            fx_rates = await self._fetch_fx_rates(client)
+            # 1. Batch FX rates + TradingView India/Futures in 3 fast, cloud-safe requests
+            fx_rates, tv_quotes = await asyncio.gather(
+                self._fetch_fx_rates(client),
+                self._fetch_tv_batch_quotes(client),
+            )
             gold_spot_backup: float | None = None
-
-            # Deduplicate underlying Yahoo fetches (e.g. GOLD-MCX, GOLDM-MCX, MCX-GOLD all use GC=F!)
             yahoo_cache: Dict[str, dict] = {}
 
             for inst in instruments:
@@ -268,6 +313,34 @@ class YahooMultiAssetProvider(BaseMarketDataProvider):
                         change_24h_pct=0.0,
                         timestamp_ms=now_ms,
                         is_live=False,
+                        feed_status=status_str,
+                        source_note=note_str,
+                    )
+                    self._last_ticks[inst.symbol] = tick
+                    snapshots[inst.symbol] = tick
+                    continue
+
+                # Use TradingView batch quote if available (cloud-safe, zero 429)
+                tv_key = TV_TICKER_MAP.get(inst.provider_symbol)
+                if tv_key and tv_key in tv_quotes:
+                    q = tv_quotes[tv_key]
+                    mult = self._quote_multiplier(inst)
+                    price = q["price"] * mult
+                    self._last_prices[inst.symbol] = price
+                    spread = max(inst.tick_size, price * 0.0002)
+                    status_str, note_str = self._determine_feed_status(inst)
+                    tick = NormalizedTick(
+                        symbol=inst.symbol,
+                        provider="tv_scanner",
+                        price=round(price, inst.price_precision),
+                        bid=round(price - spread / 2, inst.price_precision),
+                        ask=round(price + spread / 2, inst.price_precision),
+                        volume_24h=q["volume"],
+                        change_24h_pct=round(q["change"], 2),
+                        high_24h=round(q["high"] * mult, inst.price_precision),
+                        low_24h=round(q["low"] * mult, inst.price_precision),
+                        timestamp_ms=now_ms,
+                        is_live=(status_str == "LIVE"),
                         feed_status=status_str,
                         source_note=note_str,
                     )
