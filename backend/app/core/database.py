@@ -20,6 +20,7 @@ engine = create_async_engine(
     db_url,
     echo=False,
     future=True,
+    pool_pre_ping=not db_url.startswith("sqlite"),
     connect_args=connect_args,
 )
 

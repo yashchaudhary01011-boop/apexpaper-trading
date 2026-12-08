@@ -86,38 +86,50 @@ class CoinbaseCryptoProvider(BaseMarketDataProvider):
         return snapshots
 
     async def stream_ticks(self, instruments: List[Instrument]) -> AsyncIterator[NormalizedTick]:
+        import asyncio
         product_ids = [inst.symbol for inst in instruments]
         sub_msg = {
             "type": "subscribe",
             "product_ids": product_ids,
             "channels": ["ticker"],
         }
-        async with websockets.connect(COINBASE_WS, ping_interval=20, ping_timeout=20) as ws:
-            await ws.send(json.dumps(sub_msg))
-            async for raw in ws:
-                data = json.loads(raw)
-                if data.get("type") != "ticker":
-                    continue
-                sym = data.get("product_id")
-                price = float(data.get("price", 0))
-                if not sym or price <= 0:
-                    continue
-                bid = float(data.get("best_bid") or price)
-                ask = float(data.get("best_ask") or price)
-                open_24h = float(data.get("open_24h") or price)
-                change_pct = ((price - open_24h) / open_24h * 100.0) if open_24h > 0 else 0.0
-                now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-                yield NormalizedTick(
-                    symbol=sym,
-                    provider=self.name,
-                    price=price,
-                    bid=bid,
-                    ask=ask,
-                    volume_24h=float(data.get("volume_24h") or 0) * price,
-                    change_24h_pct=change_pct,
-                    high_24h=float(data.get("high_24h") or price),
-                    low_24h=float(data.get("low_24h") or price),
-                    timestamp_ms=now_ms,
-                    sequence_id=data.get("sequence"),
-                    is_live=True,
-                )
+        try:
+            async with websockets.connect(COINBASE_WS, ping_interval=20, ping_timeout=20) as ws:
+                await ws.send(json.dumps(sub_msg))
+                async for raw in ws:
+                    data = json.loads(raw)
+                    if data.get("type") != "ticker":
+                        continue
+                    sym = data.get("product_id")
+                    price = float(data.get("price", 0))
+                    if not sym or price <= 0:
+                        continue
+                    bid = float(data.get("best_bid") or price)
+                    ask = float(data.get("best_ask") or price)
+                    open_24h = float(data.get("open_24h") or price)
+                    change_pct = ((price - open_24h) / open_24h * 100.0) if open_24h > 0 else 0.0
+                    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+                    yield NormalizedTick(
+                        symbol=sym,
+                        provider=self.name,
+                        price=price,
+                        bid=bid,
+                        ask=ask,
+                        volume_24h=float(data.get("volume_24h") or 0) * price,
+                        change_24h_pct=change_pct,
+                        high_24h=float(data.get("high_24h") or price),
+                        low_24h=float(data.get("low_24h") or price),
+                        timestamp_ms=now_ms,
+                        sequence_id=data.get("sequence"),
+                        is_live=True,
+                    )
+        except Exception:
+            # Cloud-safe REST polling fallback for up to 30s before reconnecting WS
+            for _ in range(10):
+                snaps = await self.fetch_initial_snapshots(instruments)
+                if not snaps:
+                    raise
+                for t in snaps.values():
+                    yield t
+                await asyncio.sleep(3.0)
+            raise

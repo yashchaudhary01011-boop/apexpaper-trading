@@ -103,7 +103,8 @@ class SimulatedFallbackProvider(BaseMarketDataProvider):
         return snaps
 
     async def stream_ticks(self, instruments: List[Instrument]) -> AsyncIterator[NormalizedTick]:
-        while True:
+        started = asyncio.get_running_loop().time()
+        while (asyncio.get_running_loop().time() - started) < 25.0:
             await asyncio.sleep(0.5)
             now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
             for inst in instruments:
@@ -126,3 +127,4 @@ class SimulatedFallbackProvider(BaseMarketDataProvider):
                     feed_status="STALE",
                     source_note="Offline simulated fallback (live feeds unreachable)",
                 )
+        raise TimeoutError("Simulated fallback window elapsed; retrying live market-data providers")

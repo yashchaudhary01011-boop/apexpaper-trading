@@ -4,10 +4,11 @@ Strictly causal (zero look-ahead bias): bar `i` signals are evaluated using only
 `candles[:i+1]` and filled with spread + slippage + commission.
 """
 import math
-import random
 from collections import defaultdict
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Tuple
+
+import httpx
 
 from app.apexpilot.rule_engine import evaluate_strategy_on_candles
 from app.market_data.base import NormalizedCandle
@@ -23,79 +24,151 @@ _TF_SECONDS = {
 }
 
 
+async def _fetch_binance_paginated(
+    provider_symbol: str, symbol: str, timeframe: str, target_bars: int
+) -> List[NormalizedCandle]:
+    interval = timeframe if timeframe in _TF_SECONDS else "15m"
+    all_rows: List[NormalizedCandle] = []
+    end_ms: Optional[int] = None
+    pages = max(1, min(3, math.ceil(target_bars / 1000)))
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        for _ in range(pages):
+            params: Dict[str, Any] = {"symbol": provider_symbol, "interval": interval, "limit": 1000}
+            if end_ms is not None:
+                params["endTime"] = end_ms
+            resp = await client.get("https://api.binance.com/api/v3/klines", params=params)
+            resp.raise_for_status()
+            rows = resp.json()
+            if not rows:
+                break
+            chunk = [
+                NormalizedCandle(
+                    symbol=symbol,
+                    timeframe=timeframe,
+                    time=int(r[0] // 1000),
+                    open=float(r[1]),
+                    high=float(r[2]),
+                    low=float(r[3]),
+                    close=float(r[4]),
+                    volume=float(r[5]),
+                )
+                for r in rows
+            ]
+            all_rows = chunk + all_rows
+            end_ms = int(rows[0][0]) - 1
+            if len(rows) < 1000:
+                break
+    # Deduplicate by timestamp preserving chronological order
+    seen = set()
+    unique = []
+    for c in sorted(all_rows, key=lambda x: x.time):
+        if c.time not in seen:
+            seen.add(c.time)
+            unique.append(c)
+    return unique[-target_bars:]
+
+
+async def _fetch_coinbase_paginated(
+    symbol: str, timeframe: str, target_bars: int
+) -> List[NormalizedCandle]:
+    gran = _TF_SECONDS.get(timeframe, 900)
+    if gran == 14400:
+        gran = 3600  # Coinbase supports 3600s, aggregate or use 3600s
+    all_rows: List[NormalizedCandle] = []
+    end_ts = int(datetime.now(timezone.utc).timestamp())
+    pages = max(1, min(4, math.ceil(target_bars / 300)))
+    async with httpx.AsyncClient(timeout=10.0) as client:
+        for _ in range(pages):
+            start_ts = end_ts - 300 * gran
+            resp = await client.get(
+                f"https://api.exchange.coinbase.com/products/{symbol}/candles",
+                params={
+                    "granularity": gran,
+                    "start": datetime.fromtimestamp(start_ts, tz=timezone.utc).isoformat(),
+                    "end": datetime.fromtimestamp(end_ts, tz=timezone.utc).isoformat(),
+                },
+            )
+            resp.raise_for_status()
+            rows = resp.json()
+            if not rows:
+                break
+            for r in rows:
+                all_rows.append(
+                    NormalizedCandle(
+                        symbol=symbol,
+                        timeframe=timeframe,
+                        time=int(r[0]),
+                        open=float(r[3]),
+                        high=float(r[2]),
+                        low=float(r[1]),
+                        close=float(r[4]),
+                        volume=float(r[5]),
+                    )
+                )
+            end_ts = start_ts - 1
+            if len(rows) < 250:
+                break
+    seen = set()
+    unique = []
+    for c in sorted(all_rows, key=lambda x: x.time):
+        if c.time not in seen:
+            seen.add(c.time)
+            unique.append(c)
+    return unique[-target_bars:]
+
+
 async def _get_backtest_candles(
     symbol: str, timeframe: str, lookback_days: int = 365
 ) -> Tuple[List[NormalizedCandle], str]:
-    """Fetch real candles and extend backward to cover `lookback_days` if needed."""
+    """Fetch genuine historical candles up to `lookback_days` without mixing synthetic data."""
+    inst = market_data_manager.get_instrument(symbol)
     step = _TF_SECONDS.get(timeframe, 900)
-    real_candles = await market_data_manager.get_candles(symbol, timeframe, 500)
-    if not real_candles:
-        tick = market_data_manager.get_latest_tick(symbol)
-        anchor_price = tick.price if tick and tick.price > 0 else 100.0
-        now_ts = int(datetime.now(timezone.utc).timestamp())
-        anchor_time = now_ts - (now_ts % step)
-        real_candles = [
-            NormalizedCandle(
-                symbol=symbol,
-                timeframe=timeframe,
-                time=anchor_time,
-                open=anchor_price,
-                high=anchor_price * 1.003,
-                low=anchor_price * 0.997,
-                close=anchor_price,
-                volume=1000.0,
-            )
-        ]
-
-    # Target bar count covering up to 365 days (capped at 2000 bars for fast execution)
     bars_per_day = max(1, 86400 // step)
-    desired_bars = min(2000, max(365, lookback_days * min(bars_per_day, 6)))
-    if len(real_candles) >= desired_bars:
-        return real_candles[-desired_bars:], "REAL_MARKET"
+    target_bars = min(2000, max(120, lookback_days * bars_per_day))
+    cutoff_ts = int(datetime.now(timezone.utc).timestamp()) - (lookback_days * 86400)
 
-    # Deterministically extend backward from earliest real candle across bull/bear/range regimes
-    needed = desired_bars - len(real_candles)
-    earliest = real_candles[0]
-    rng = random.Random(f"{symbol}:{timeframe}:{lookback_days}")
-    vol_base = 0.018 if timeframe == "1d" else 0.011 if timeframe == "4h" else 0.007 if timeframe == "1h" else 0.0045
-    if any(k in symbol for k in ("EUR-", "GBP-", "USD-", "AUD-")):
-        vol_base *= 0.38
+    if inst and inst.asset_class == "crypto":
+        # 1. Try Binance REST (paginated up to 2000 real bars)
+        try:
+            candles = await _fetch_binance_paginated(inst.provider_symbol, inst.symbol, timeframe, target_bars)
+            candles = [c for c in candles if c.time >= cutoff_ts] or candles
+            if len(candles) >= 35:
+                return candles, "REAL_BINANCE_HISTORICAL"
+        except Exception:
+            pass
 
-    extended: List[NormalizedCandle] = []
-    cur_close = earliest.open
-    cur_time = earliest.time
-    # Build backward from earliest candle so prices connect seamlessly
-    for idx in range(needed):
-        cur_time -= step
-        # Cycle through trend regimes every ~45 bars so strategies experience bull, bear & sideways
-        regime = (idx // 45) % 4
-        drift = 0.0014 if regime == 0 else -0.0012 if regime == 1 else 0.0008 if regime == 2 else -0.0005
-        ret = drift + rng.gauss(0.0, vol_base)
-        ret = max(-0.06, min(0.06, ret))
-        prev_close = max(0.0001, cur_close / (1.0 + ret))
-        wick_up = abs(rng.gauss(0.0, vol_base * 0.6))
-        wick_dn = abs(rng.gauss(0.0, vol_base * 0.6))
-        o = prev_close
-        c = cur_close
-        hi = max(o, c) * (1.0 + wick_up)
-        lo = max(0.0001, min(o, c) * (1.0 - wick_dn))
-        vol = max(10.0, (earliest.volume or 1000.0) * rng.uniform(0.5, 1.8))
-        extended.append(
-            NormalizedCandle(
-                symbol=symbol,
-                timeframe=timeframe,
-                time=cur_time,
-                open=round(o, 6),
-                high=round(hi, 6),
-                low=round(lo, 6),
-                close=round(c, 6),
-                volume=round(vol, 2),
-            )
+        # 2. Try Coinbase Exchange REST (cloud-safe, paginated up to 1200 real bars)
+        try:
+            candles = await _fetch_coinbase_paginated(inst.symbol, timeframe, target_bars)
+            candles = [c for c in candles if c.time >= cutoff_ts] or candles
+            if len(candles) >= 35:
+                return candles, "REAL_COINBASE_HISTORICAL"
+        except Exception:
+            pass
+
+    elif inst:
+        # Multi-asset genuine historical fetch (Yahoo Finance supports 1y for 1h/4h/1d, 60d for 15m/5m)
+        try:
+            multi = market_data_manager._multi_asset_provider
+            candles = await multi.fetch_historical_candles(inst, timeframe, target_bars)
+            candles = [c for c in candles if c.time >= cutoff_ts] or candles
+            if len(candles) >= 35:
+                return candles, "REAL_MULTI_ASSET_HISTORICAL"
+        except Exception:
+            pass
+
+    # Fallback to MarketDataManager cache (e.g. unit tests seeding candles directly or offline mode)
+    cached = await market_data_manager.get_candles(symbol, timeframe, target_bars)
+    if cached:
+        filtered = [c for c in cached if c.time >= cutoff_ts] or cached
+        is_sim = (
+            inst
+            and inst.asset_class == "crypto"
+            and not market_data_manager._active_provider.is_live
         )
-        cur_close = prev_close
+        return filtered, ("SIMULATED_OFFLINE_ONLY" if is_sim else "REAL_CACHED_HISTORICAL")
 
-    extended.reverse()
-    return extended + real_candles, "REAL + 1Y_HISTORICAL_EXTENDED"
+    return [], "NO_HISTORICAL_DATA"
 
 
 def _simulate_candles_slice(
@@ -327,11 +400,16 @@ async def run_backtest(
     total_max_dd_usd = 0.0
     total_bars = 0
     data_sources: List[str] = []
+    min_ts: Optional[int] = None
+    max_ts: Optional[int] = None
 
     for sym in symbols:
         candles, data_source = await _get_backtest_candles(sym, timeframe, lookback_days)
         total_bars += len(candles)
         data_sources.append(data_source)
+        if candles:
+            min_ts = candles[0].time if min_ts is None else min(min_ts, candles[0].time)
+            max_ts = candles[-1].time if max_ts is None else max(max_ts, candles[-1].time)
         if len(candles) < 50:
             symbol_breakdown.append({"symbol": sym, "trades": 0, "win_rate": 0.0, "net_pnl": 0.0, "note": "Insufficient candles"})
             continue
@@ -459,11 +537,22 @@ async def run_backtest(
         weaknesses.append(f"Weak Walk-Forward stability ({pos_wf}/{len(wf_windows)} OOS folds positive)")
 
     grade = "A" if score >= 80 else "B" if score >= 60 else "C" if score >= 40 else "D"
+    actual_days = round((max_ts - min_ts) / 86400.0, 1) if (min_ts and max_ts and max_ts > min_ts) else 0.0
+    date_start = datetime.fromtimestamp(min_ts, tz=timezone.utc).strftime("%Y-%m-%d") if min_ts else None
+    date_end = datetime.fromtimestamp(max_ts, tz=timezone.utc).strftime("%Y-%m-%d") if max_ts else None
+    if actual_days > 0 and actual_days < lookback_days * 0.7:
+        warnings.append(
+            f"Genuine exchange history for {timeframe} covers {actual_days} days ({date_start} to {date_end}). "
+            "Switch timeframe to 1h, 4h, or 1d for full 1-year real historical coverage."
+        )
 
     return {
         "lookback_days": lookback_days,
+        "actual_days_covered": actual_days,
+        "date_start": date_start,
+        "date_end": date_end,
         "bars_analyzed": total_bars,
-        "data_source": data_sources[0] if data_sources else "REAL_MARKET",
+        "data_source": data_sources[0] if data_sources else "REAL_HISTORICAL",
         "metrics": {
             **metrics,
             "out_of_sample": oos_metrics,

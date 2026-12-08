@@ -294,6 +294,10 @@ class MarketDataManager:
             self._active_provider = provider
             try:
                 logger.info("Connecting crypto market data provider: %s", provider.name)
+                if isinstance(provider, SimulatedFallbackProvider):
+                    for sym, prev_tick in self.latest_ticks.items():
+                        if prev_tick.price > 0 and sym in provider._prices:
+                            provider._prices[sym] = prev_tick.price
                 snapshots = await provider.fetch_initial_snapshots(inst_list)
                 for tick in snapshots.values():
                     await self._process_tick(tick)

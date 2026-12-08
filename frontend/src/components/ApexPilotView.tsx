@@ -950,11 +950,12 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
               {/* Data Window Info Bar */}
               <div className="flex flex-wrap items-center justify-between gap-2 bg-terminal-panel border border-terminal-border rounded-lg px-3 py-2 text-[11px] font-mono">
                 <span className="text-terminal-muted">
-                  Window: <b className="text-white">{btResult.lookback_days || btLookback} Days</b> · Bars Analyzed:{" "}
+                  Coverage: <b className="text-white">{btResult.actual_days_covered ?? btResult.lookback_days ?? btLookback} Days</b>
+                  {btResult.date_start && btResult.date_end ? ` (${btResult.date_start} → ${btResult.date_end})` : ""} · Bars:{" "}
                   <b className="text-terminal-accent">{btResult.bars_analyzed ?? "—"}</b>
                 </span>
                 <span className="px-2 py-0.5 rounded bg-terminal-bg border border-terminal-border text-terminal-muted">
-                  Feed: {btResult.data_source || "REAL_MARKET"}
+                  Feed: {btResult.data_source || "REAL_HISTORICAL"}
                 </span>
               </div>
 

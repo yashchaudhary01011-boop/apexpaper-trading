@@ -251,6 +251,12 @@ class ApexPilotBotRunner:
         else:
             symbols = json.loads(bot.symbols_json)
 
+        open_pos_count = len(positions)
+        corr_counts: Dict[str, int] = {}
+        for p in positions:
+            g = get_correlation_group(p.symbol)
+            corr_counts[g] = corr_counts.get(g, 0) + 1
+
         for sym in symbols[: int(risk_cfg["max_simultaneous_pairs"]) * 3]:
             compat = check_pair_compatibility(sym, bot.timeframe)
             if not compat["compatible"]:
@@ -296,14 +302,14 @@ class ApexPilotBotRunner:
             skip_reason: Optional[str] = None
             if spread_bps > float(risk_cfg["max_spread_bps"]):
                 skip_reason = f"Skipped: spread {spread_bps:.1f} bps exceeds max {risk_cfg['max_spread_bps']} bps."
-            elif len(positions) >= int(risk_cfg["max_open_positions"]):
+            elif open_pos_count >= int(risk_cfg["max_open_positions"]):
                 skip_reason = f"Skipped: max open positions ({risk_cfg['max_open_positions']}) reached."
             elif int(stats.get("daily_trades_today", 0)) >= int(risk_cfg["max_daily_trades"]):
                 skip_reason = f"Skipped: max daily trades ({risk_cfg['max_daily_trades']}) reached."
             else:
                 # Multi-Pair Correlation Guard
                 grp = get_correlation_group(sym)
-                corr_count = sum(1 for p in positions if get_correlation_group(p.symbol) == grp)
+                corr_count = corr_counts.get(grp, 0)
                 if corr_count >= int(risk_cfg["max_correlated_positions"]):
                     skip_reason = (
                         f"Skipped by Correlation Guard: already holding {corr_count} correlated position(s) in {grp}."
@@ -369,6 +375,9 @@ class ApexPilotBotRunner:
                 )
                 stats["trades_count"] = int(stats.get("trades_count", 0)) + 1
                 stats["daily_trades_today"] = int(stats.get("daily_trades_today", 0)) + 1
+                open_pos_count += 1
+                grp = get_correlation_group(sym)
+                corr_counts[grp] = corr_counts.get(grp, 0) + 1
 
                 sig_rec = BotSignal(
                     bot_id=bot.id,
