@@ -10,7 +10,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 
-from app.apexpilot.rule_engine import evaluate_strategy_on_candles
+from app.apexpilot.backtest_analytics import (
+    classify_market_regimes,
+    compute_extended_metrics,
+    run_monte_carlo,
+)
+from app.apexpilot.rule_engine import compute_sl_tp_prices, evaluate_strategy_on_candles
 from app.market_data.base import NormalizedCandle
 from app.market_data.manager import market_data_manager
 
@@ -171,6 +176,26 @@ async def _get_backtest_candles(
     return [], "NO_HISTORICAL_DATA"
 
 
+def _slice_htf_for_window(
+    htf_candles: Optional[Any],
+    entry_slice: List[NormalizedCandle],
+    entry_tf: str,
+    htf_tf: Optional[str] = None,
+) -> Optional[Any]:
+    """Causally slice HTF candles (single list or dict of {tf: candles}) to exclude bars closing after entry window."""
+    if not htf_candles or not entry_slice:
+        return htf_candles
+    entry_sec = _TF_SECONDS.get(entry_tf, 900)
+    max_close_ts = entry_slice[-1].time + entry_sec
+    if isinstance(htf_candles, dict):
+        return {
+            tf: [c for c in bars if (c.time + _TF_SECONDS.get(tf, 3600)) <= max_close_ts]
+            for tf, bars in htf_candles.items()
+        }
+    htf_sec = _TF_SECONDS.get(htf_tf or "1h", 3600)
+    return [c for c in htf_candles if (c.time + htf_sec) <= max_close_ts]
+
+
 def _simulate_candles_slice(
     config: Dict[str, Any],
     symbol: str,
@@ -181,6 +206,7 @@ def _simulate_candles_slice(
     spread_bps: float,
     commission_bps: float,
     slippage_bps: float,
+    htf_candles: Optional[List[NormalizedCandle]] = None,
 ) -> Dict[str, Any]:
     if len(candles) < 35:
         return {
@@ -236,50 +262,106 @@ def _simulate_candles_slice(
 
             if side == "BUY":
                 if bar.low <= sl:
-                    exit_price = sl * (1.0 - half_spread - slip_mult)
+                    stop_ref = min(bar.open, sl)
+                    exit_price = stop_ref * (1.0 - half_spread - slip_mult)
                     close_reason = "SL"
                 elif open_pos.get("trail") and bar.low <= open_pos["trail"]:
-                    exit_price = open_pos["trail"] * (1.0 - half_spread - slip_mult)
+                    stop_ref = min(bar.open, open_pos["trail"])
+                    exit_price = stop_ref * (1.0 - half_spread - slip_mult)
                     close_reason = "TRAILING_STOP"
+                elif open_pos.get("tp_targets"):
+                    for tgt in open_pos["tp_targets"]:
+                        t_idx = tgt["index"]
+                        if t_idx in open_pos["executed_tps"]:
+                            continue
+                        if bar.high >= tgt["price"] and open_pos["qty"] > 0:
+                            is_last = t_idx == open_pos["tp_targets"][-1]["index"]
+                            part_qty = open_pos["qty"] if is_last else min(open_pos["qty"], round(open_pos["orig_qty"] * (tgt["close_pct"] / 100.0), 6))
+                            if part_qty > 0:
+                                part_px = max(bar.open, tgt["price"]) * (1.0 - half_spread)
+                                part_fee = part_px * part_qty * comm_mult
+                                part_gross = (part_px - entry) * part_qty
+                                balance += part_gross - part_fee
+                                open_pos["partial_net"] += part_gross - part_fee
+                                open_pos["partial_fees"] += part_fee
+                                open_pos["qty"] = round(max(0.0, open_pos["qty"] - part_qty), 6)
+                                open_pos["executed_tps"].add(t_idx)
+                                open_pos["partial_exits"].append({"target": t_idx + 1, "qty": part_qty, "price": round(part_px, 4), "time": bar.time})
+                                if open_pos["qty"] <= 1e-8:
+                                    exit_price = part_px
+                                    close_reason = f"TP{t_idx + 1}"
+                                    qty = 0.0
+                                    break
                 elif bar.high >= tp:
                     exit_price = tp * (1.0 - half_spread)
                     close_reason = "TP"
             else:
                 if bar.high >= sl:
-                    exit_price = sl * (1.0 + half_spread + slip_mult)
+                    stop_ref = max(bar.open, sl)
+                    exit_price = stop_ref * (1.0 + half_spread + slip_mult)
                     close_reason = "SL"
                 elif open_pos.get("trail") and bar.high >= open_pos["trail"]:
-                    exit_price = open_pos["trail"] * (1.0 + half_spread + slip_mult)
+                    stop_ref = max(bar.open, open_pos["trail"])
+                    exit_price = stop_ref * (1.0 + half_spread + slip_mult)
                     close_reason = "TRAILING_STOP"
+                elif open_pos.get("tp_targets"):
+                    for tgt in open_pos["tp_targets"]:
+                        t_idx = tgt["index"]
+                        if t_idx in open_pos["executed_tps"]:
+                            continue
+                        if bar.low <= tgt["price"] and open_pos["qty"] > 0:
+                            is_last = t_idx == open_pos["tp_targets"][-1]["index"]
+                            part_qty = open_pos["qty"] if is_last else min(open_pos["qty"], round(open_pos["orig_qty"] * (tgt["close_pct"] / 100.0), 6))
+                            if part_qty > 0:
+                                part_px = min(bar.open, tgt["price"]) * (1.0 + half_spread)
+                                part_fee = part_px * part_qty * comm_mult
+                                part_gross = (entry - part_px) * part_qty
+                                balance += part_gross - part_fee
+                                open_pos["partial_net"] += part_gross - part_fee
+                                open_pos["partial_fees"] += part_fee
+                                open_pos["qty"] = round(max(0.0, open_pos["qty"] - part_qty), 6)
+                                open_pos["executed_tps"].add(t_idx)
+                                open_pos["partial_exits"].append({"target": t_idx + 1, "qty": part_qty, "price": round(part_px, 4), "time": bar.time})
+                                if open_pos["qty"] <= 1e-8:
+                                    exit_price = part_px
+                                    close_reason = f"TP{t_idx + 1}"
+                                    qty = 0.0
+                                    break
                 elif bar.low <= tp:
                     exit_price = tp * (1.0 + half_spread)
                     close_reason = "TP"
 
             if exit_price is not None:
-                gross = (exit_price - entry) * qty if side == "BUY" else (entry - exit_price) * qty
-                exit_fee = exit_price * qty * comm_mult
-                net_pnl = gross - open_pos["entry_fee"] - exit_fee
-                balance += gross - exit_fee
+                rem_qty = open_pos["qty"]
+                gross = ((exit_price - entry) * rem_qty if side == "BUY" else (entry - exit_price) * rem_qty) if rem_qty > 0 else 0.0
+                exit_fee = (exit_price * rem_qty * comm_mult) if rem_qty > 0 else 0.0
+                net_pnl = open_pos.get("partial_net", 0.0) + gross - open_pos["entry_fee"] - exit_fee
+                if rem_qty > 0:
+                    balance += gross - exit_fee
                 peak = max(peak, balance)
                 dd_usd = max(0.0, peak - balance)
                 dd_pct = (dd_usd / peak * 100.0) if peak > 0 else 0.0
                 max_dd_usd = max(max_dd_usd, dd_usd)
                 max_dd_pct = max(max_dd_pct, dd_pct)
 
-                risk_usd = abs(entry - sl) * qty
+                risk_usd = abs(entry - sl) * open_pos["orig_qty"]
                 rr = round(net_pnl / risk_usd, 2) if risk_usd > 0 else 0.0
                 trades.append(
                     {
                         "symbol": symbol,
                         "side": "LONG" if side == "BUY" else "SHORT",
-                        "qty": round(qty, 6),
+                        "qty": round(open_pos["orig_qty"], 6),
                         "entry_price": round(entry, 4),
                         "exit_price": round(exit_price, 4),
                         "entry_time": open_pos["entry_time"],
                         "exit_time": bar.time,
+                        "sl_price": round(sl, 4),
+                        "tp_price": round(tp, 4),
                         "net_pnl": round(net_pnl, 2),
+                        "fees": round(open_pos["entry_fee"] + open_pos.get("partial_fees", 0.0) + exit_fee, 4),
                         "r_multiple": rr,
                         "close_reason": close_reason,
+                        "partial_exits": open_pos.get("partial_exits", []),
                         "reason": open_pos["reason"],
                     }
                 )
@@ -289,7 +371,11 @@ def _simulate_candles_slice(
 
         # 2. Evaluate causal entry signal using ONLY `candles[max(0, i-120):i+1]`, enter at `next_bar.open`
         if open_pos is None and balance > 10.0:
-            sig, _, _, reason = evaluate_strategy_on_candles(config, candles[max(0, i - 120) : i + 1])
+            sig, _, snap_entry, reason = evaluate_strategy_on_candles(
+                config,
+                candles[max(0, i - 120) : i + 1],
+                htf_candles=htf_candles,
+            )
             if sig in ("BUY", "SELL"):
                 raw_open = next_bar.open
                 fill_entry = (
@@ -297,7 +383,12 @@ def _simulate_candles_slice(
                     if sig == "BUY"
                     else raw_open * (1.0 - half_spread - slip_mult)
                 )
-                sl_dist = fill_entry * (sl_pct / 100.0)
+                sl_price, tp_price, tp_targets, sl_err = compute_sl_tp_prices(
+                    fill_entry, sig, config, atr_value=snap_entry.get("atr")
+                )
+                if sl_err or sl_price is None or tp_price is None:
+                    continue
+                sl_dist = abs(fill_entry - sl_price)
                 if sl_dist <= 0:
                     continue
                 risk_usd = balance * (risk_per_trade_pct / 100.0)
@@ -306,8 +397,6 @@ def _simulate_candles_slice(
                     continue
                 entry_fee = fill_entry * qty * comm_mult
                 balance -= entry_fee
-                sl_price = fill_entry * (1.0 - sl_pct / 100.0) if sig == "BUY" else fill_entry * (1.0 + sl_pct / 100.0)
-                tp_price = fill_entry * (1.0 + tp_pct / 100.0) if sig == "BUY" else fill_entry * (1.0 - tp_pct / 100.0)
                 trail_price = (
                     (fill_entry * (1.0 - trailing_pct / 100.0) if sig == "BUY" else fill_entry * (1.0 + trailing_pct / 100.0))
                     if trailing_pct
@@ -317,8 +406,14 @@ def _simulate_candles_slice(
                     "side": sig,
                     "entry": fill_entry,
                     "qty": qty,
+                    "orig_qty": qty,
                     "sl": sl_price,
                     "tp": tp_price,
+                    "tp_targets": tp_targets,
+                    "executed_tps": set(),
+                    "partial_exits": [],
+                    "partial_net": 0.0,
+                    "partial_fees": 0.0,
                     "extreme": fill_entry,
                     "trail": trail_price,
                     "entry_fee": entry_fee,
@@ -400,11 +495,25 @@ async def run_backtest(
     total_max_dd_usd = 0.0
     total_bars = 0
     data_sources: List[str] = []
+    primary_candles: List[NormalizedCandle] = []
     min_ts: Optional[int] = None
     max_ts: Optional[int] = None
 
     for sym in symbols:
         candles, data_source = await _get_backtest_candles(sym, timeframe, lookback_days)
+        if not primary_candles and candles:
+            primary_candles = candles
+        htf_rules = config.get("htf_rules") or []
+        htf_tf = config.get("higher_timeframe_filter")
+        htf_tfs = list({r.get("timeframe") for r in htf_rules if r.get("timeframe")}) if htf_rules else ([htf_tf] if htf_tf else [])
+        htf_candles: Optional[Any] = None
+        if len(htf_tfs) > 1:
+            htf_candles = {
+                tf_i: (await _get_backtest_candles(sym, tf_i, lookback_days))[0]
+                for tf_i in htf_tfs
+            }
+        elif len(htf_tfs) == 1:
+            htf_candles, _ = await _get_backtest_candles(sym, htf_tfs[0], lookback_days)
         total_bars += len(candles)
         data_sources.append(data_source)
         if candles:
@@ -416,7 +525,7 @@ async def run_backtest(
 
         # Full sample run
         sim = _simulate_candles_slice(
-            config, sym, candles, per_sym_cap, risk_per_trade_pct, leverage, spread_bps, commission_bps, slippage_bps
+            config, sym, candles, per_sym_cap, risk_per_trade_pct, leverage, spread_bps, commission_bps, slippage_bps, htf_candles=htf_candles
         )
         all_trades.extend(sim["trades"])
         combined_curve.extend(sim["equity_curve"])
@@ -436,8 +545,9 @@ async def run_backtest(
         # Out-of-Sample (last 30% of candles, strictly unseen)
         split_idx = int(len(candles) * 0.7)
         oos_slice = candles[max(0, split_idx - 30) :]  # warm-up bars for indicator calculation, no future leakage
+        oos_htf = _slice_htf_for_window(htf_candles, oos_slice, timeframe, htf_tf) if htf_tf else None
         oos_sim = _simulate_candles_slice(
-            config, sym, oos_slice, per_sym_cap, risk_per_trade_pct, leverage, spread_bps, commission_bps, slippage_bps
+            config, sym, oos_slice, per_sym_cap, risk_per_trade_pct, leverage, spread_bps, commission_bps, slippage_bps, htf_candles=oos_htf
         )
         oos_trades.extend(oos_sim["trades"])
 
@@ -447,19 +557,21 @@ async def run_backtest(
             for f in range(3):
                 is_slice = candles[f * fold_size : (f + 2) * fold_size]
                 oos_fold = candles[(f + 2) * fold_size - 30 : (f + 3) * fold_size]
+                is_htf = _slice_htf_for_window(htf_candles, is_slice, timeframe, htf_tf) if htf_tf else None
+                oos_fold_htf = _slice_htf_for_window(htf_candles, oos_fold, timeframe, htf_tf) if htf_tf else None
                 best_cfg = dict(config)
                 best_is_ret = -1e9
                 for sl_cand, tp_cand in [(1.0, 2.0), (1.5, 3.0), (2.0, 4.0)]:
                     cand_cfg = {**config, "sl_pct": sl_cand, "tp_pct": tp_cand}
                     res_is = _simulate_candles_slice(
-                        cand_cfg, sym, is_slice, per_sym_cap, risk_per_trade_pct, leverage, spread_bps, commission_bps, slippage_bps
+                        cand_cfg, sym, is_slice, per_sym_cap, risk_per_trade_pct, leverage, spread_bps, commission_bps, slippage_bps, htf_candles=is_htf
                     )
                     if res_is["return_pct"] > best_is_ret:
                         best_is_ret = res_is["return_pct"]
                         best_cfg = cand_cfg
 
                 res_oos = _simulate_candles_slice(
-                    best_cfg, sym, oos_fold, per_sym_cap, risk_per_trade_pct, leverage, spread_bps, commission_bps, slippage_bps
+                    best_cfg, sym, oos_fold, per_sym_cap, risk_per_trade_pct, leverage, spread_bps, commission_bps, slippage_bps, htf_candles=oos_fold_htf
                 )
                 wf_windows.append(
                     {
@@ -546,15 +658,32 @@ async def run_backtest(
             "Switch timeframe to 1h, 4h, or 1d for full 1-year real historical coverage."
         )
 
-    return {
+    extended = compute_extended_metrics(all_trades, initial_capital, combined_curve)
+    regimes = classify_market_regimes(primary_candles, all_trades)
+    monte_carlo = run_monte_carlo(all_trades, initial_capital, simulations=500, seed=42)
+
+    if len(symbols) == 1:
+        warnings.append("Single-instrument test: results may not generalize across other markets.")
+    if all_trades:
+        top_win = max((t["net_pnl"] for t in all_trades), default=0.0)
+        if metrics["net_pnl"] > 0 and top_win > metrics["net_pnl"] * 0.6:
+            warnings.append("High profit concentration: a single trade accounts for >60% of net profit.")
+
+    data_coverage = {
         "lookback_days": lookback_days,
         "actual_days_covered": actual_days,
         "date_start": date_start,
         "date_end": date_end,
         "bars_analyzed": total_bars,
         "data_source": data_sources[0] if data_sources else "REAL_HISTORICAL",
+    }
+
+    return {
+        **data_coverage,
+        "data_coverage": data_coverage,
         "metrics": {
             **metrics,
+            **extended,
             "out_of_sample": oos_metrics,
             "walk_forward": wf_windows,
             "monthly_returns": monthly_returns,
@@ -563,9 +692,21 @@ async def run_backtest(
         "robustness": {
             "score": min(100, score),
             "grade": grade,
+            "component_weights": {
+                "profit_factor": 25,
+                "drawdown": 20,
+                "sample_size": 20,
+                "oos_profitability": 20,
+                "walk_forward_consistency": 15,
+            },
             "strengths": strengths,
             "weaknesses": weaknesses,
             "warnings": warnings,
+        },
+        "analytics": {
+            "extended": extended,
+            "regimes": regimes,
+            "monte_carlo": monte_carlo,
         },
         "equity_curve": combined_curve,
         "trades": all_trades,

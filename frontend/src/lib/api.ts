@@ -45,7 +45,13 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
         let msg = `Request failed (${res.status})`;
         try {
           const err = await res.json();
-          msg = err.detail || msg;
+          if (typeof err.detail === "string") {
+            msg = err.detail;
+          } else if (Array.isArray(err.detail)) {
+            msg = err.detail.map((e: any) => e.msg || JSON.stringify(e)).join("; ");
+          } else if (err.detail && typeof err.detail === "object") {
+            msg = err.detail.message || JSON.stringify(err.detail);
+          }
         } catch {
           // ignore
         }
@@ -218,4 +224,66 @@ export const api = {
     }),
   getFounderSystemHealth: () => request<any>("/api/founder/system-health"),
   getFounderAuditLogs: () => request<any[]>("/api/founder/audit-logs"),
+
+  // ApexPaper V2 — AI Strategy Architect, DSL v2.0 Validation & Approval
+  architectStrategy: (payload: {
+    prompt: string;
+    strategy_name?: string;
+    timeframe?: string;
+    instruments?: string[];
+    sl_pct?: number;
+    tp_pct?: number;
+    risk_per_trade_pct?: number;
+  }) =>
+    request<any>("/api/apexpilot/ai/architect", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  validateStrategy: (payload: { dsl?: any; config?: any; name?: string; instruments?: string[] }) =>
+    request<any>("/api/apexpilot/strategies/validate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getStrategy: (strategyId: string) => request<any>(`/api/apexpilot/strategies/${strategyId}`),
+  approveStrategy: (strategyId: string, note?: string) =>
+    request<any>(`/api/apexpilot/strategies/${strategyId}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ note: note || "Approved by user for backtesting" }),
+    }),
+  graphToDsl: (graph: any) =>
+    request<any>("/api/apexpilot/strategies/graph-to-dsl", {
+      method: "POST",
+      body: JSON.stringify(graph),
+    }),
+  previewSignal: (payload: { strategy_id?: string; config?: any; symbol: string; timeframe?: string }) =>
+    request<any>("/api/apexpilot/strategies/preview-signal", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getBacktestDetail: (id: string) => request<any>(`/api/apexpilot/backtests/${id}`),
+  runBacktestMonteCarlo: (id: string, payload: { simulations: number; seed: number; ruin_drawdown_pct: number; method: string }) =>
+    request<any>(`/api/apexpilot/backtests/${id}/monte-carlo`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  runBacktestSensitivity: (id: string, payload: { symbol?: string; sl_values: number[]; tp_values: number[] }) =>
+    request<any>(`/api/apexpilot/backtests/${id}/sensitivity`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cancelBacktest: (id: string) =>
+    request<any>(`/api/apexpilot/backtests/${id}/cancel`, { method: "POST" }),
+  compareBacktests: (backtest_ids: string[]) =>
+    request<any>("/api/apexpilot/backtests/compare", {
+      method: "POST",
+      body: JSON.stringify({ backtest_ids }),
+    }),
+  downloadBacktestCsv: async (id: string) => {
+    const token = getToken();
+    const res = await fetch(`${API_URL}/api/apexpilot/backtests/${id}/export-csv`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!res.ok) throw new Error("CSV export failed");
+    return res.text();
+  },
 };

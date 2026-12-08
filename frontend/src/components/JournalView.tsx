@@ -16,6 +16,21 @@ export default function JournalView({ trades, onRefresh }: Props) {
   const [notes, setNotes] = useState("");
   const [rating, setRating] = useState<number>(3);
   const [saving, setSaving] = useState(false);
+  const [search, setSearch] = useState("");
+  const [sideFilter, setSideFilter] = useState<"ALL" | "LONG" | "SHORT">("ALL");
+
+  const filteredTrades = trades.filter((t) => {
+    if (sideFilter !== "ALL" && t.side !== sideFilter) return false;
+    if (search.trim()) {
+      const q = search.trim().toLowerCase();
+      return (
+        t.symbol.toLowerCase().includes(q) ||
+        (t.strategy_tag || "").toLowerCase().includes(q) ||
+        (t.notes || "").toLowerCase().includes(q)
+      );
+    }
+    return true;
+  });
 
   const startEdit = (t: Trade) => {
     setEditingId(t.id);
@@ -41,22 +56,39 @@ export default function JournalView({ trades, onRefresh }: Props) {
 
   return (
     <div className="p-4 h-full overflow-y-auto space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-sm font-bold text-white">Trading Journal</h2>
           <p className="text-xs text-terminal-muted">
             Review closed trades, annotate setups, tag strategies, and track R-multiples.
           </p>
         </div>
+        <div className="flex items-center gap-2 text-xs">
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Filter symbol, tag, notes..."
+            className="px-2.5 py-1.5 rounded-lg bg-[#080b11] border border-[#1e293b] text-white placeholder-[#8492a6] w-44"
+          />
+          <select
+            value={sideFilter}
+            onChange={(e) => setSideFilter(e.target.value as any)}
+            className="px-2 py-1.5 rounded-lg bg-[#080b11] border border-[#1e293b] text-white"
+          >
+            <option value="ALL">All Sides</option>
+            <option value="LONG">LONG</option>
+            <option value="SHORT">SHORT</option>
+          </select>
+        </div>
       </div>
 
-      {trades.length === 0 ? (
+      {filteredTrades.length === 0 ? (
         <div className="bg-terminal-panel border border-terminal-border rounded-lg p-8 text-center text-xs text-terminal-muted">
-          No closed trades yet. Close a position to log it in your trading journal.
+          No closed trades match your filter. Close a position to log it in your trading journal.
         </div>
       ) : (
         <div className="space-y-2.5">
-          {trades.map((t) => (
+          {filteredTrades.map((t) => (
             <div
               key={t.id}
               className="bg-terminal-panel border border-terminal-border rounded-lg p-3.5 text-xs"

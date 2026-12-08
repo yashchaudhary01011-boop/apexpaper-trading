@@ -23,6 +23,9 @@ class Position(Base):
     # Risk controls on open position
     stop_loss: Mapped[float | None] = mapped_column(Float, nullable=True)
     take_profit: Mapped[float | None] = mapped_column(Float, nullable=True)
+    tp_targets_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    executed_tp_indices_json: Mapped[str] = mapped_column(Text, default="[]")
+    initial_quantity: Mapped[float | None] = mapped_column(Float, nullable=True)
     trailing_stop_pct: Mapped[float | None] = mapped_column(Float, nullable=True)
     trailing_extreme_price: Mapped[float | None] = mapped_column(Float, nullable=True)
     trailing_stop_price: Mapped[float | None] = mapped_column(Float, nullable=True)

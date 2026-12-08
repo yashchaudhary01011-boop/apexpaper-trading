@@ -29,11 +29,16 @@ order_rate_limiter = InMemoryRateLimiter(max_requests=60, window_seconds=60)
 auth_rate_limiter = InMemoryRateLimiter(max_requests=30, window_seconds=60)
 
 
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
 def rate_limit_orders(request: Request) -> None:
-    ip = request.client.host if request.client else "unknown"
-    order_rate_limiter.check(f"orders:{ip}")
+    order_rate_limiter.check(f"orders:{_client_ip(request)}")
 
 
 def rate_limit_auth(request: Request) -> None:
-    ip = request.client.host if request.client else "unknown"
-    auth_rate_limiter.check(f"auth:{ip}")
+    auth_rate_limiter.check(f"auth:{_client_ip(request)}")

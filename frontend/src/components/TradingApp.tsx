@@ -1,14 +1,16 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
   BarChart3,
   Bell,
+  BookMarked,
   BookOpen,
   Bot,
   CandlestickChart as ChartIcon,
+  FlaskConical,
   HelpCircle,
   Layers,
   ListFilter,
@@ -17,6 +19,7 @@ import {
   MessageSquarePlus,
   Settings,
   Shield,
+  Sparkles,
   Wallet,
   Wifi,
   WifiOff,
@@ -24,18 +27,11 @@ import {
   X,
   ChevronRight,
 } from "lucide-react";
-import { api, getToken, setToken, WS_URL } from "@/lib/api";
-import {
-  Instrument,
-  MarketHealth,
-  MarketTick,
-  Order,
-  Position,
-  SimulatorConfig,
-  Trade,
-  TradingAccount,
-  User,
-} from "@/types/trading";
+import { api } from "@/lib/api";
+import { useAuth } from "@/hooks/useAuth";
+import { useMarketStream } from "@/hooks/useMarketStream";
+import { useAccountState } from "@/hooks/useAccountState";
+import { useBotEvents } from "@/hooks/useBotEvents";
 import AuthScreen from "@/components/AuthScreen";
 import Watchlist from "@/components/Watchlist";
 import CandlestickChart from "@/components/CandlestickChart";
@@ -45,17 +41,34 @@ import AnalyticsView from "@/components/AnalyticsView";
 import JournalView from "@/components/JournalView";
 import PortfolioView from "@/components/PortfolioView";
 import SettingsView from "@/components/SettingsView";
-import ApexPilotView from "@/components/ApexPilotView";
 import OnboardingTour from "@/components/OnboardingTour";
 import FeedbackModal from "@/components/FeedbackModal";
 import BetaAdminView from "@/components/BetaAdminView";
+import GlobalCommandBar, { V2NavTab } from "@/components/ui/GlobalCommandBar";
+import StrategyLabView from "@/components/v2/StrategyLabView";
+import BacktestCenterView from "@/components/v2/BacktestCenterView";
+import BotControlCenterView from "@/components/v2/BotControlCenterView";
+import ApexPilotCopilotView from "@/components/v2/ApexPilotCopilotView";
+import MarketplaceView from "@/components/v2/MarketplaceView";
 
-type NavTab = "terminal" | "apexpilot" | "portfolio" | "analytics" | "journal" | "settings" | "beta_admin";
-type MobileTab = "markets" | "trade" | "positions" | "apexpilot" | "portfolio" | "analytics" | "journal" | "settings" | "beta_admin";
+type NavTab = V2NavTab | "portfolio" | "beta_admin";
+type MobileTab =
+  | "markets"
+  | "trade"
+  | "positions"
+  | "apexpilot"
+  | "strategy_lab"
+  | "backtest"
+  | "bots"
+  | "marketplace"
+  | "portfolio"
+  | "analytics"
+  | "journal"
+  | "settings"
+  | "beta_admin";
 
 export default function TradingApp() {
-  const [user, setUser] = useState<User | null>(null);
-  const [authChecked, setAuthChecked] = useState(false);
+  const { user, setUser, authChecked, logout } = useAuth();
 
   const [nav, setNav] = useState<NavTab>("terminal");
   const [mobileTab, setMobileTab] = useState<MobileTab>("trade");
@@ -64,83 +77,68 @@ export default function TradingApp() {
   const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
-  const [lastErrorCtx, setLastErrorCtx] = useState("");
-  const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [lastErrorCtx] = useState("");
   const [selectedSymbol, setSelectedSymbol] = useState<string>("BTC-USD");
-  const [ticks, setTicks] = useState<Record<string, MarketTick>>({});
-  const [health, setHealth] = useState<MarketHealth | null>(null);
-  const [wsConnected, setWsConnected] = useState(false);
-
-  const [accounts, setAccounts] = useState<TradingAccount[]>([]);
-  const [activeAccountId, setActiveAccountId] = useState<string>("");
-  const [positions, setPositions] = useState<Position[]>([]);
-  const [orders, setOrders] = useState<Order[]>([]);
-  const [trades, setTrades] = useState<Trade[]>([]);
-  const [simConfig, setSimConfig] = useState<SimulatorConfig | null>(null);
-  const [botSignals, setBotSignals] = useState<any[]>([]);
-  const [notifications, setNotifications] = useState<any[]>([]);
   const [showNotifs, setShowNotifs] = useState(false);
-  const [toast, setToast] = useState<{ title: string; message: string } | null>(null);
+  const [prefillPrompt, setPrefillPrompt] = useState<string>("");
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const activeAccountIdRef = useRef<string>("");
-  activeAccountIdRef.current = activeAccountId;
+  const {
+    botSignals,
+    notifications,
+    toast,
+    pushSignal,
+    pushNotification,
+    refreshBotEvents,
+    markAllRead,
+  } = useBotEvents();
 
-  // Check existing JWT on mount
-  useEffect(() => {
-    const token = getToken();
-    if (!token) {
-      setAuthChecked(true);
-      return;
-    }
-    api
-      .me()
-      .then((u) => setUser(u))
-      .catch(() => setToken(null))
-      .finally(() => setAuthChecked(true));
-  }, []);
+  const refreshAccountRef = React.useRef<(accId: string) => void>(() => {});
+  const activeAccIdRef = React.useRef<string>("");
 
-  const refreshAccountData = useCallback(async (accId: string) => {
-    if (!accId) return;
-    try {
-      const [accs, pos, ord, trd] = await Promise.all([
-        api.getAccounts(),
-        api.getPositions(accId),
-        api.getOrders(accId),
-        api.getTrades(accId),
-      ]);
-      setAccounts(accs);
-      setPositions(pos);
-      setOrders(ord);
-      setTrades(trd);
-    } catch {
-      // ignore transient errors
-    }
-  }, []);
+  const { instruments, ticks, health, wsConnected, initMarketSnapshot } = useMarketStream(user, {
+    onAccountUpdate: (accountId) => {
+      if (activeAccIdRef.current && accountId === activeAccIdRef.current) {
+        refreshAccountRef.current(activeAccIdRef.current);
+      }
+    },
+    onBotSignal: pushSignal,
+    onBotNotification: pushNotification,
+    onReconnect: () => {
+      if (activeAccIdRef.current) refreshAccountRef.current(activeAccIdRef.current);
+      refreshBotEvents();
+    },
+  });
+
+  const {
+    accounts,
+    setAccounts,
+    activeAccountId,
+    setActiveAccountId,
+    activeAccount,
+    orders,
+    trades,
+    simConfig,
+    setSimConfig,
+    livePositions,
+    liveAccount,
+    refreshAccountData,
+  } = useAccountState(instruments, ticks);
+
+  refreshAccountRef.current = refreshAccountData;
+  activeAccIdRef.current = activeAccountId;
 
   // Load initial data after login
   useEffect(() => {
     if (!user) return;
     Promise.all([
-      api.getInstruments(),
+      initMarketSnapshot(),
       api.getAccounts(),
       api.getConfig(),
-      api.getMarketHealth(),
-      api.getBotSignals().catch(() => []),
-      api.getBotNotifications().catch(() => []),
+      refreshBotEvents(),
     ])
-      .then(([insts, accs, cfg, h, sigs, notifs]) => {
-        setInstruments(insts);
-        const initTicks: Record<string, MarketTick> = {};
-        for (const i of insts) {
-          if (i.tick) initTicks[i.symbol] = i.tick;
-        }
-        setTicks(initTicks);
+      .then(([, accs, cfg]) => {
         setSimConfig(cfg);
-        setHealth(h);
         setAccounts(accs);
-        setBotSignals(sigs);
-        setNotifications(notifs);
         if (accs.length > 0) {
           setActiveAccountId(accs[0].id);
         }
@@ -163,7 +161,7 @@ export default function TradingApp() {
     }
   }, [user, activeAccountId, refreshAccountData]);
 
-  // Active-engagement session heartbeat (does not count idle background tabs)
+  // Active-engagement session heartbeat
   useEffect(() => {
     if (!user) return;
     let lastInteraction = Date.now();
@@ -193,166 +191,19 @@ export default function TradingApp() {
     };
   }, [user, nav, mobileTab]);
 
-  // WebSocket live stream with auto-reconnect & missed-event recovery
-  useEffect(() => {
-    if (!user) return;
-    let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
-    let pingTimer: ReturnType<typeof setInterval>;
-    let hadConnectedOnce = false;
-
-    const connect = () => {
-      if (!alive) return;
-      const token = getToken();
-      const wsEndpoint = token ? `${WS_URL}?token=${encodeURIComponent(token)}` : WS_URL;
-      const ws = new WebSocket(wsEndpoint);
-      wsRef.current = ws;
-
-      ws.onopen = () => {
-        setWsConnected(true);
-        if (hadConnectedOnce) {
-          const targetId = activeAccountIdRef.current;
-          if (targetId) refreshAccountData(targetId);
-          api.getBotSignals().then(setBotSignals).catch(() => {});
-          api.getBotNotifications().then(setNotifications).catch(() => {});
-        }
-        hadConnectedOnce = true;
-        pingTimer = setInterval(() => {
-          if (ws.readyState === WebSocket.OPEN) ws.send("ping");
-        }, 5000);
-      };
-
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          if (msg.type === "snapshot") {
-            setHealth(msg.data.health);
-            setTicks((prev) => ({ ...prev, ...msg.data.ticks }));
-          } else if (msg.type === "tick") {
-            const t: MarketTick = msg.data;
-            setTicks((prev) => ({ ...prev, [t.symbol]: t }));
-            setHealth((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    connected: true,
-                    provider_name: t.provider,
-                    is_live_market_data: t.is_live,
-                    last_tick_ms: t.timestamp_ms,
-                  }
-                : prev
-            );
-          } else if (msg.type === "pong") {
-            setHealth(msg.data.health);
-          } else if (msg.type === "account_update") {
-            const targetId = activeAccountIdRef.current;
-            if (targetId && msg.data.account_id === targetId) {
-              refreshAccountData(targetId);
-            }
-          } else if (msg.type === "bot_signal") {
-            setBotSignals((prev) => [msg.data, ...prev].slice(0, 100));
-          } else if (msg.type === "bot_notification") {
-            setNotifications((prev) =>
-              prev.some((n) => n.id === msg.data.id) ? prev : [msg.data, ...prev].slice(0, 50)
-            );
-            setToast({ title: msg.data.title, message: msg.data.message });
-            setTimeout(() => setToast(null), 5000);
-          }
-        } catch {
-          // ignore
-        }
-      };
-
-      ws.onclose = () => {
-        setWsConnected(false);
-        clearInterval(pingTimer);
-        if (alive) {
-          timer = setTimeout(connect, 2000);
-        }
-      };
-    };
-
-    connect();
-    return () => {
-      alive = false;
-      clearTimeout(timer);
-      clearInterval(pingTimer);
-      wsRef.current?.close();
-    };
-  }, [user, refreshAccountData]);
-
-  const activeAccount = useMemo(
-    () => accounts.find((a) => a.id === activeAccountId) || accounts[0] || null,
-    [accounts, activeAccountId]
-  );
-
   const selectedInstrument = useMemo(
     () => instruments.find((i) => i.symbol === selectedSymbol) || instruments[0] || null,
     [instruments, selectedSymbol]
   );
 
-  // Live Unrealized P&L calculation on the client from live ticks (with FX normalization)
-  const fxRateToUsd = useCallback(
-    (symbol: string) => {
-      const inst = instruments.find((i) => i.symbol === symbol);
-      const qc = inst?.quote_asset || "USD";
-      if (qc === "USD") return 1;
-      if (qc === "INR") {
-        const rate = ticks["USD-INR"]?.price || 84.55;
-        return 1 / rate;
-      }
-      if (qc === "JPY") {
-        const rate = ticks["USD-JPY"]?.price || 150.4;
-        return 1 / rate;
-      }
-      return 1;
-    },
-    [instruments, ticks]
-  );
-
-  const livePositions = useMemo(() => {
-    return positions.map((p) => {
-      const t = ticks[p.symbol];
-      if (!t) return p;
-      const mark = t.price;
-      const fx = fxRateToUsd(p.symbol);
-      const upnl =
-        (p.side === "LONG"
-          ? (mark - p.avg_entry_price) * p.quantity
-          : (p.avg_entry_price - mark) * p.quantity) * fx;
-      const upnlPct = p.margin_used > 0 ? (upnl / p.margin_used) * 100 : 0;
-      return {
-        ...p,
-        mark_price: mark,
-        unrealized_pnl: upnl,
-        unrealized_pnl_pct: upnlPct,
-      };
-    });
-  }, [positions, ticks, fxRateToUsd]);
-
-  const liveAccount = useMemo(() => {
-    if (!activeAccount) return null;
-    const upnl = livePositions.reduce((s, p) => s + p.unrealized_pnl, 0);
-    const marginUsed = livePositions.reduce((s, p) => s + p.margin_used, 0);
-    const equity = activeAccount.balance + upnl;
-    const buyingPower = Math.max(0, (equity - marginUsed) * activeAccount.default_leverage);
-    const peakEquity = Math.max(activeAccount.peak_equity, equity);
-    const drawdownPct = peakEquity > 0 ? Math.max(0, ((peakEquity - equity) / peakEquity) * 100) : 0;
-    const dailyStart = activeAccount.daily_start_equity || activeAccount.initial_balance;
-    const dailyPnl = equity - dailyStart;
-    const dailyPnlPct = dailyStart > 0 ? (dailyPnl / dailyStart) * 100 : 0;
-    return {
-      ...activeAccount,
-      equity,
-      unrealized_pnl: upnl,
-      margin_used: marginUsed,
-      buying_power: buyingPower,
-      peak_equity: peakEquity,
-      drawdown_pct: drawdownPct,
-      daily_pnl: dailyPnl,
-      daily_pnl_pct: dailyPnlPct,
-    };
-  }, [activeAccount, livePositions]);
+  const fxRateToUsd = (symbol: string) => {
+    const inst = instruments.find((i) => i.symbol === symbol);
+    const qc = inst?.quote_asset || "USD";
+    if (qc === "USD") return 1;
+    if (qc === "INR") return 1 / (ticks["USD-INR"]?.price || 84.55);
+    if (qc === "JPY") return 1 / (ticks["USD-JPY"]?.price || 150.4);
+    return 1;
+  };
 
   const liveEquity = liveAccount?.equity ?? 0;
 
@@ -393,7 +244,7 @@ export default function TradingApp() {
     <div className="h-[100dvh] flex flex-col bg-terminal-bg text-terminal-text overflow-hidden">
       {/* Top Status & Navigation Bar */}
       <header className="h-12 pt-safe shrink-0 bg-terminal-panel/95 backdrop-blur-md border-b border-terminal-border px-3 flex items-center justify-between gap-2 z-30">
-        <div className="flex items-center gap-4 min-w-0">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
           <div className="flex items-center gap-2 shrink-0">
             <div className="w-7 h-7 rounded-lg bg-terminal-accent/15 border border-terminal-accent/30 flex items-center justify-center">
               <Activity className="w-4 h-4 text-terminal-accent" />
@@ -404,13 +255,16 @@ export default function TradingApp() {
             </span>
           </div>
 
-          <nav className="hidden lg:flex items-center gap-0.5 shrink-0">
+          <nav className="hidden lg:flex items-center gap-0.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
             {[
               { id: "terminal" as const, label: "Terminal", icon: ChartIcon },
-              { id: "apexpilot" as const, label: "ApexPilot AI", icon: Bot },
-              { id: "portfolio" as const, label: "Portfolio", icon: Wallet },
+              { id: "strategy_lab" as const, label: "Strategy Lab", icon: Layers },
+              { id: "backtest" as const, label: "Backtest", icon: FlaskConical },
+              { id: "bots" as const, label: "Bot Control", icon: Bot },
+              { id: "copilot" as const, label: "ApexPilot", icon: Sparkles },
               { id: "analytics" as const, label: "Analytics", icon: BarChart3 },
               { id: "journal" as const, label: "Journal", icon: BookOpen },
+              { id: "marketplace" as const, label: "Marketplace", icon: BookMarked },
               { id: "settings" as const, label: "Settings", icon: Settings },
               ...(user.is_admin ? [{ id: "beta_admin" as const, label: "Beta Admin", icon: Shield }] : []),
             ].map((item) => {
@@ -423,9 +277,9 @@ export default function TradingApp() {
                     setNav(item.id);
                     api.trackBetaEvent("feature_used", { feature: item.id });
                   }}
-                  className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition ${
+                  className={`flex items-center gap-1 px-1.5 2xl:px-2 py-1 rounded-md text-[11px] 2xl:text-xs font-medium whitespace-nowrap transition ${
                     nav === item.id
-                      ? "bg-terminal-hover text-white"
+                      ? "bg-[#1b2436] text-white border border-[#334155]"
                       : "text-terminal-muted hover:text-white"
                   }`}
                 >
@@ -437,8 +291,30 @@ export default function TradingApp() {
           </nav>
         </div>
 
+        {/* Global AI Command Bar */}
+        <GlobalCommandBar
+          instruments={instruments}
+          onNavigate={(t) => setNav(t)}
+          onSelectSymbol={setSelectedSymbol}
+          onPrefillStrategyPrompt={(p) => setPrefillPrompt(p)}
+        />
+
         {/* Account & Feed Status */}
-        <div className="flex items-center gap-2 text-xs shrink-0">
+        <div className="flex items-center gap-1.5 text-xs shrink-0">
+          {accounts.length > 0 && activeAccount && (
+            <select
+              value={activeAccount.id}
+              onChange={(e) => setActiveAccountId(e.target.value)}
+              aria-label="Select trading account"
+              className="hidden 2xl:block h-7 px-2 rounded-md bg-terminal-bg border border-terminal-border text-xs text-white max-w-[130px] truncate"
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          )}
           {liveAccount && (
             <button
               type="button"
@@ -471,10 +347,6 @@ export default function TradingApp() {
                 <b className={liveAccount.unrealized_pnl >= 0 ? "text-terminal-bull" : "text-terminal-bear"}>
                   {liveAccount.unrealized_pnl >= 0 ? "+" : ""}${liveAccount.unrealized_pnl.toFixed(2)}
                 </b>
-              </div>
-              <div className="hidden 2xl:block">
-                <span className="text-terminal-muted mr-1">Balance:</span>
-                <span>${liveAccount.balance.toLocaleString(undefined, { maximumFractionDigits: 2 })}</span>
               </div>
               <div className="hidden 2xl:block">
                 <span className="text-terminal-muted mr-1">BP:</span>
@@ -516,8 +388,7 @@ export default function TradingApp() {
             <button
               onClick={() => {
                 setShowNotifs((v) => !v);
-                api.markNotificationsRead().catch(() => {});
-                setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+                markAllRead().catch(() => {});
               }}
               className="relative p-1.5 rounded-md bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-white"
               title="ApexPilot Notifications"
@@ -574,10 +445,7 @@ export default function TradingApp() {
           </button>
 
           <button
-            onClick={() => {
-              setToken(null);
-              setUser(null);
-            }}
+            onClick={logout}
             className="hidden lg:flex p-1.5 rounded-md bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-white"
             title={`Sign out (${user.username})`}
           >
@@ -780,13 +648,35 @@ export default function TradingApp() {
 
         {mobileTab === "apexpilot" && activeAccount && (
           <div className="flex-1 overflow-y-auto">
-            <ApexPilotView
+            <BotControlCenterView
               activeAccount={liveAccount || activeAccount}
               onSelectSymbolAndOpenChart={(sym) => {
                 setSelectedSymbol(sym);
                 setMobileTab("trade");
               }}
             />
+          </div>
+        )}
+
+        {mobileTab === "strategy_lab" && (
+          <div className="flex-1 overflow-y-auto">
+            <StrategyLabView
+              instruments={instruments}
+              initialPrompt={prefillPrompt}
+              onSendToBacktest={() => setMobileTab("backtest")}
+            />
+          </div>
+        )}
+
+        {mobileTab === "backtest" && (
+          <div className="flex-1 overflow-y-auto">
+            <BacktestCenterView instruments={instruments} />
+          </div>
+        )}
+
+        {mobileTab === "marketplace" && (
+          <div className="flex-1 overflow-y-auto">
+            <MarketplaceView />
           </div>
         )}
 
@@ -904,8 +794,18 @@ export default function TradingApp() {
           </div>
         )}
 
-        {nav === "apexpilot" && activeAccount && (
-          <ApexPilotView
+        {nav === "strategy_lab" && (
+          <StrategyLabView
+            instruments={instruments}
+            initialPrompt={prefillPrompt}
+            onSendToBacktest={() => setNav("backtest")}
+          />
+        )}
+
+        {nav === "backtest" && <BacktestCenterView instruments={instruments} />}
+
+        {nav === "bots" && activeAccount && (
+          <BotControlCenterView
             activeAccount={liveAccount || activeAccount}
             onSelectSymbolAndOpenChart={(sym) => {
               setSelectedSymbol(sym);
@@ -913,6 +813,10 @@ export default function TradingApp() {
             }}
           />
         )}
+
+        {nav === "copilot" && <ApexPilotCopilotView />}
+
+        {nav === "marketplace" && <MarketplaceView />}
 
         {nav === "portfolio" && activeAccount && (
           <PortfolioView
@@ -1066,6 +970,9 @@ export default function TradingApp() {
 
             <div className="grid grid-cols-2 gap-2">
               {[
+                { id: "strategy_lab" as const, label: "Strategy Lab", icon: Layers },
+                { id: "backtest" as const, label: "Backtest", icon: FlaskConical },
+                { id: "marketplace" as const, label: "Marketplace", icon: BookMarked },
                 { id: "analytics" as const, label: "Analytics", icon: BarChart3 },
                 { id: "journal" as const, label: "Trade Journal", icon: BookOpen },
                 { id: "settings" as const, label: "Sim Settings", icon: Settings },
@@ -1120,8 +1027,7 @@ export default function TradingApp() {
               type="button"
               onClick={() => {
                 setShowMobileMenu(false);
-                setToken(null);
-                setUser(null);
+                logout();
               }}
               className="w-full py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-bold flex items-center justify-center gap-2"
             >
@@ -1157,7 +1063,7 @@ export default function TradingApp() {
               setNav("terminal");
             } else if (target === "apexpilot") {
               setMobileTab("apexpilot");
-              setNav("apexpilot");
+              setNav("bots");
             } else if (target === "analytics") {
               setMobileTab("analytics");
               setNav("analytics");

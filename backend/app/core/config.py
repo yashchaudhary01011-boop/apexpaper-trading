@@ -25,6 +25,12 @@ class Settings(BaseSettings):
     FOUNDER_USERNAME: str = "founder"
     FOUNDER_PASSWORD: str = ""
 
+    # Optional LLM configuration for ApexPilot AI Strategy Architect (never hardcoded)
+    GEMINI_API_KEY: str = ""
+    GEMINI_MODEL: str = "gemini-2.0-flash"
+    AI_TIMEOUT_SECONDS: float = 15.0
+    AI_MAX_TOKENS: int = 1200
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     @property

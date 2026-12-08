@@ -4,13 +4,26 @@
 
 :root {
   color-scheme: dark;
+  --apex-bg: #080b11;
+  --apex-surface-1: #0f141e;
+  --apex-surface-2: #141b29;
+  --apex-surface-3: #1b2436;
+  --apex-border: #1e293b;
+  --apex-border-strong: #334155;
+  --apex-text: #e8eef7;
+  --apex-muted: #8492a6;
+  --apex-accent: #3b82f6;
+  --apex-bull: #10b981;
+  --apex-bear: #ef4444;
+  --apex-warn: #f59e0b;
 }
 
 body {
-  background-color: #0b0e14;
-  color: #e5eaf5;
+  background-color: var(--apex-bg);
+  color: var(--apex-text);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-tap-highlight-color: transparent;
+  -webkit-font-smoothing: antialiased;
   overscroll-behavior-y: contain;
   touch-action: manipulation;
 }

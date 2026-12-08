@@ -79,13 +79,73 @@ async def init_db() -> None:
             fb_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(beta_feedback)"))).fetchall()}
             if fb_cols and "status" not in fb_cols:
                 await conn.execute(text("ALTER TABLE beta_feedback ADD COLUMN status VARCHAR(16) DEFAULT 'OPEN'"))
+            st_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(apexpilot_strategies)"))).fetchall()}
+            if st_cols:
+                for col, ddl in (
+                    ("dsl_version", "ALTER TABLE apexpilot_strategies ADD COLUMN dsl_version VARCHAR(16) DEFAULT '2.0'"),
+                    ("author_mode", "ALTER TABLE apexpilot_strategies ADD COLUMN author_mode VARCHAR(24) DEFAULT 'AI_ARCHITECT'"),
+                    ("approval_status", "ALTER TABLE apexpilot_strategies ADD COLUMN approval_status VARCHAR(24) DEFAULT 'DRAFT'"),
+                    ("approved_version", "ALTER TABLE apexpilot_strategies ADD COLUMN approved_version INTEGER"),
+                    ("dsl_json", "ALTER TABLE apexpilot_strategies ADD COLUMN dsl_json TEXT"),
+                    ("visual_graph_json", "ALTER TABLE apexpilot_strategies ADD COLUMN visual_graph_json TEXT"),
+                ):
+                    if col not in st_cols:
+                        await conn.execute(text(ddl))
+            sv_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(apexpilot_strategy_versions)"))).fetchall()}
+            if sv_cols:
+                for col, ddl in (
+                    ("approval_status", "ALTER TABLE apexpilot_strategy_versions ADD COLUMN approval_status VARCHAR(24) DEFAULT 'DRAFT'"),
+                    ("dsl_json", "ALTER TABLE apexpilot_strategy_versions ADD COLUMN dsl_json TEXT"),
+                    ("visual_graph_json", "ALTER TABLE apexpilot_strategy_versions ADD COLUMN visual_graph_json TEXT"),
+                ):
+                    if col not in sv_cols:
+                        await conn.execute(text(ddl))
+            pos_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(positions)"))).fetchall()}
+            if pos_cols:
+                for col, ddl in (
+                    ("tp_targets_json", "ALTER TABLE positions ADD COLUMN tp_targets_json TEXT"),
+                    ("executed_tp_indices_json", "ALTER TABLE positions ADD COLUMN executed_tp_indices_json TEXT DEFAULT '[]'"),
+                    ("initial_quantity", "ALTER TABLE positions ADD COLUMN initial_quantity FLOAT"),
+                ):
+                    if col not in pos_cols:
+                        await conn.execute(text(ddl))
+            bt_cols = {row[1] for row in (await conn.execute(text("PRAGMA table_info(apexpilot_backtests)"))).fetchall()}
+            if bt_cols:
+                for col, ddl in (
+                    ("status", "ALTER TABLE apexpilot_backtests ADD COLUMN status VARCHAR(24) DEFAULT 'COMPLETED'"),
+                    ("progress_pct", "ALTER TABLE apexpilot_backtests ADD COLUMN progress_pct INTEGER DEFAULT 100"),
+                    ("error_message", "ALTER TABLE apexpilot_backtests ADD COLUMN error_message TEXT"),
+                    ("data_coverage_json", "ALTER TABLE apexpilot_backtests ADD COLUMN data_coverage_json TEXT"),
+                    ("analytics_json", "ALTER TABLE apexpilot_backtests ADD COLUMN analytics_json TEXT"),
+                ):
+                    if col not in bt_cols:
+                        await conn.execute(text(ddl))
         else:
             # PostgreSQL safe idempotent column migrations
             for stmt in (
+                "ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_triggered BOOLEAN DEFAULT FALSE",
+                "ALTER TABLE simulator_configs ADD COLUMN IF NOT EXISTS mcx_premium_pct FLOAT DEFAULT 15.3",
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(16) DEFAULT 'USER'",
                 "UPDATE users SET role = 'ADMIN' WHERE is_admin = TRUE AND (role IS NULL OR role = 'USER')",
                 "ALTER TABLE users ADD COLUMN IF NOT EXISTS beta_status VARCHAR(16) DEFAULT 'APPROVED'",
                 "ALTER TABLE beta_product_events ADD COLUMN IF NOT EXISTS object_id VARCHAR(64)",
                 "ALTER TABLE beta_feedback ADD COLUMN IF NOT EXISTS status VARCHAR(16) DEFAULT 'OPEN'",
+                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS dsl_version VARCHAR(16) DEFAULT '2.0'",
+                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS author_mode VARCHAR(24) DEFAULT 'AI_ARCHITECT'",
+                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS approval_status VARCHAR(24) DEFAULT 'DRAFT'",
+                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS approved_version INTEGER",
+                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS dsl_json TEXT",
+                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS visual_graph_json TEXT",
+                "ALTER TABLE apexpilot_strategy_versions ADD COLUMN IF NOT EXISTS approval_status VARCHAR(24) DEFAULT 'DRAFT'",
+                "ALTER TABLE apexpilot_strategy_versions ADD COLUMN IF NOT EXISTS dsl_json TEXT",
+                "ALTER TABLE apexpilot_strategy_versions ADD COLUMN IF NOT EXISTS visual_graph_json TEXT",
+                "ALTER TABLE positions ADD COLUMN IF NOT EXISTS tp_targets_json TEXT",
+                "ALTER TABLE positions ADD COLUMN IF NOT EXISTS executed_tp_indices_json TEXT DEFAULT '[]'",
+                "ALTER TABLE positions ADD COLUMN IF NOT EXISTS initial_quantity FLOAT",
+                "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS status VARCHAR(24) DEFAULT 'COMPLETED'",
+                "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS progress_pct INTEGER DEFAULT 100",
+                "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS error_message TEXT",
+                "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS data_coverage_json TEXT",
+                "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS analytics_json TEXT",
             ):
                 await conn.execute(text(stmt))

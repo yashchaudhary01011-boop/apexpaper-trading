@@ -603,6 +603,32 @@ class ExecutionEngine:
                         if account:
                             await self.close_position(db, account, pos, reason=close_reason)
                             touched_accounts.add(account.id)
+                    elif getattr(pos, "tp_targets_json", None):
+                        # Multi-TP partial exits (checked only if SL / Trailing / Liq did not hit)
+                        targets = json.loads(pos.tp_targets_json or "[]")
+                        executed = set(json.loads(pos.executed_tp_indices_json or "[]"))
+                        orig_qty = pos.initial_quantity or pos.quantity
+                        for tgt in targets:
+                            idx = int(tgt["index"])
+                            if idx in executed or pos.quantity <= 0:
+                                continue
+                            hit = (pos.side == "LONG" and tick.bid >= tgt["price"]) or (
+                                pos.side == "SHORT" and tick.ask <= tgt["price"]
+                            )
+                            if hit:
+                                is_last = idx == targets[-1]["index"]
+                                close_qty = pos.quantity if is_last else min(pos.quantity, round(orig_qty * (float(tgt["close_pct"]) / 100.0), 6))
+                                if close_qty > 0:
+                                    acc_res = await db.execute(
+                                        select(TradingAccount).where(TradingAccount.id == pos.account_id)
+                                    )
+                                    account = acc_res.scalar_one_or_none()
+                                    if account:
+                                        executed.add(idx)
+                                        pos.executed_tp_indices_json = json.dumps(sorted(executed))
+                                        await self.close_position(db, account, pos, quantity=close_qty, reason=f"TAKE_PROFIT_{idx + 1}")
+                                        touched_accounts.add(account.id)
+                                        break
 
                 if pending_orders or open_positions:
                     await db.commit()

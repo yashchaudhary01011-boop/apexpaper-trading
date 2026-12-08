@@ -15,7 +15,13 @@ class Strategy(Base):
     source_prompt: Mapped[str | None] = mapped_column(Text, nullable=True)
     dna_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1)
+    dsl_version: Mapped[str] = mapped_column(String(16), default="2.0")
+    author_mode: Mapped[str] = mapped_column(String(24), default="AI_ARCHITECT")
+    approval_status: Mapped[str] = mapped_column(String(24), index=True, default="DRAFT")
+    approved_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
     config_json: Mapped[str] = mapped_column(Text, nullable=False)
+    dsl_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    visual_graph_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     explanation_en: Mapped[str] = mapped_column(Text, default="")
     explanation_hi: Mapped[str] = mapped_column(Text, default="")
     is_prebuilt_clone: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -38,7 +44,10 @@ class StrategyVersion(Base):
     )
     version: Mapped[int] = mapped_column(Integer, nullable=False)
     dna_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    approval_status: Mapped[str] = mapped_column(String(24), default="DRAFT")
     config_json: Mapped[str] = mapped_column(Text, nullable=False)
+    dsl_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    visual_graph_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     change_note: Mapped[str] = mapped_column(String(255), default="Initial version")
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
@@ -61,6 +70,11 @@ class BacktestRun(Base):
     robustness_json: Mapped[str] = mapped_column(Text, nullable=False)
     equity_curve_json: Mapped[str] = mapped_column(Text, nullable=False)
     trades_json: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), index=True, default="COMPLETED")
+    progress_pct: Mapped[int] = mapped_column(Integer, default=100)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    data_coverage_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    analytics_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )
@@ -141,4 +155,21 @@ class BotNotification(Base):
     is_read: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), index=True
+    )
+
+
+class StrategyApproval(Base):
+    __tablename__ = "apexpilot_strategy_approvals"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    strategy_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("apexpilot_strategies.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    user_id: Mapped[str] = mapped_column(String(36), ForeignKey("users.id"), index=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="APPROVED")
+    dna_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    note: Mapped[str] = mapped_column(String(255), default="Approved by user")
+    approved_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
     )

@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from app.api import accounts, analytics, apexpilot, auth, beta, config, founder, market, orders, positions, trades, ws
 from app.apexpilot.bot_runner import bot_runner
 from app.core.config import get_settings
@@ -14,6 +14,7 @@ from app.core.security import hash_password
 from app.engine.execution import execution_engine, get_or_create_sim_config
 from app.market_data.manager import market_data_manager
 from app.models.account import TradingAccount
+from app.models.apexpilot import BacktestRun
 from app.models.user import User
 
 settings = get_settings()
@@ -63,6 +64,14 @@ async def lifespan(app: FastAPI):
                         daily_start_equity=100000.0,
                     )
                 )
+        await db.execute(
+            update(BacktestRun)
+            .where(BacktestRun.status.in_(["QUEUED", "RUNNING"]))
+            .values(
+                status="FAILED",
+                error_message="Interrupted by server restart; please re-run.",
+            )
+        )
         await db.commit()
     market_data_manager.register_tick_callback(execution_engine.on_market_tick)
     await market_data_manager.start()
@@ -72,11 +81,15 @@ async def lifespan(app: FastAPI):
     await market_data_manager.stop()
 
 
+is_prod = settings.ENVIRONMENT.lower() == "production"
 app = FastAPI(
     title=settings.APP_NAME,
     version="1.0.0",
     description="Live Market Paper Trading & Simulation Platform (Strictly Simulated Execution)",
     lifespan=lifespan,
+    docs_url=None if is_prod else "/docs",
+    redoc_url=None if is_prod else "/redoc",
+    openapi_url=None if is_prod else "/openapi.json",
 )
 
 app.add_middleware(
@@ -129,6 +142,10 @@ async def reliability_monitoring_middleware(request: Request, call_next):
             f"Slow response {elapsed_ms}ms",
             latency_ms=elapsed_ms,
         )
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     return response
 
 

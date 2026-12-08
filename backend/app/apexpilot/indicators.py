@@ -185,11 +185,13 @@ def compute_indicator_snapshot(candles: List[NormalizedCandle], params: Dict) ->
     ema_mid_p = int(params.get("ema_mid", 20))
     ema_trend_p = int(params.get("ema_trend", 50))
     ema_long_p = int(params.get("ema_long", 200))
+    sma_p = int(params.get("sma_period", 20))
     rsi_p = int(params.get("rsi_period", 14))
     bb_p = int(params.get("bb_period", 20))
     bb_mult = float(params.get("bb_mult", 2.0))
     st_p = int(params.get("st_period", 10))
     st_mult = float(params.get("st_mult", 3.0))
+    atr_p = int(params.get("atr_period", 14))
     sr_lookback = int(params.get("sr_lookback", 20))
 
     ef = ema_series(closes, ema_fast_p)
@@ -197,11 +199,12 @@ def compute_indicator_snapshot(candles: List[NormalizedCandle], params: Dict) ->
     em = ema_series(closes, ema_mid_p)
     et = ema_series(closes, ema_trend_p)
     el = ema_series(closes, ema_long_p)
+    sma_s = sma_series(closes, sma_p)
     rsi = rsi_series(closes, rsi_p)
     macd_l, macd_s = macd_series(closes)
     bb_u, bb_m, bb_l = bollinger_series(closes, bb_p, bb_mult)
     vwap = vwap_series(candles)
-    atr = atr_series(candles, 14)
+    atr = atr_series(candles, atr_p)
     st_val, st_dir = supertrend_series(candles, st_p, st_mult)
 
     # Support / Resistance from prior `sr_lookback` bars (excluding current bar!)
@@ -236,6 +239,10 @@ def compute_indicator_snapshot(candles: List[NormalizedCandle], params: Dict) ->
         "open": last.open,
         "high": last.high,
         "low": last.low,
+        "volume": last.volume,
+        "prev_volume": prev.volume,
+        "sma": sma_s[-1],
+        "prev_sma": sma_s[-2],
         "ema_fast": ef[-1],
         "prev_ema_fast": ef[-2],
         "ema_slow": es[-1],

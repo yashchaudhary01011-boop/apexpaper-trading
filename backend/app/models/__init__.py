@@ -6,6 +6,7 @@ from app.models.trade import Trade
 from app.models.simulator_config import SimulatorConfig
 from app.models.apexpilot import (
     Strategy,
+    StrategyApproval,
     StrategyVersion,
     BacktestRun,
     TradingBot,

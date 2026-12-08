@@ -56,9 +56,9 @@ def parse_strategy_prompt(
 
     # 4. Detect Direction
     direction = "BOTH"
-    if ("only buy" in low or "sirf buy" in low or "only long" in low) and "sell" not in low:
+    if ("only buy" in low or "sirf buy" in low or "only long" in low or "take a long" in low) and "sell" not in low and "short" not in low:
         direction = "LONG"
-    elif ("only sell" in low or "sirf sell" in low or "only short" in low) and "buy" not in low:
+    elif ("only sell" in low or "sirf sell" in low or "only short" in low or "take a short" in low) and "buy" not in low and "long" not in low:
         direction = "SHORT"
 
     # 5. Detect Indicators & Build Conditions
@@ -89,20 +89,20 @@ def parse_strategy_prompt(
     # RSI detection
     if "rsi" in low:
         indicators["rsi_period"] = 14
-        rsi_gt = re.search(r"rsi\s*(?:>|above|upar|se upar|se zyada)\s*(\d+)", low)
-        rsi_lt = re.search(r"rsi\s*(?:<|below|neeche|se neeche|se kam)\s*(\d+)", low)
-        if rsi_gt and not buy_conditions:
-            thresh = int(rsi_gt.group(1))
-            buy_conditions.append({"left": "rsi", "op": ">", "right": thresh, "label": f"RSI > {thresh}"})
-            sell_conditions.append({"left": "rsi", "op": "<", "right": 100 - thresh, "label": f"RSI < {100 - thresh}"})
-        elif rsi_gt:
+        rsi_gt = re.search(r"rsi\s*(?:is\s*)?(?:>|above|upar|se upar|se zyada)\s*(\d+)", low)
+        rsi_lt = re.search(r"rsi\s*(?:is\s*)?(?:<|below|neeche|se neeche|se kam)\s*(\d+)", low)
+        if rsi_gt:
             thresh = int(rsi_gt.group(1))
             buy_conditions.append({"left": "rsi", "op": ">", "right": thresh, "label": f"RSI > {thresh}"})
             sell_conditions.append({"left": "rsi", "op": "<", "right": 100 - thresh, "label": f"RSI < {100 - thresh}"})
         elif rsi_lt:
             thresh = int(rsi_lt.group(1))
-            buy_conditions.append({"left": "rsi", "op": "crosses_above", "right": thresh, "label": f"RSI recovers above {thresh}"})
-            sell_conditions.append({"left": "rsi", "op": "crosses_below", "right": 100 - thresh, "label": f"RSI drops below {100 - thresh}"})
+            if "recover" in low or "cross" in low:
+                buy_conditions.append({"left": "rsi", "op": "crosses_above", "right": thresh, "label": f"RSI recovers above {thresh}"})
+                sell_conditions.append({"left": "rsi", "op": "crosses_below", "right": 100 - thresh, "label": f"RSI drops below {100 - thresh}"})
+            else:
+                buy_conditions.append({"left": "rsi", "op": "<", "right": thresh, "label": f"RSI < {thresh}"})
+                sell_conditions.append({"left": "rsi", "op": "<", "right": thresh, "label": f"RSI < {thresh}"})
         else:
             buy_conditions.append({"left": "rsi", "op": ">", "right": 50, "label": "RSI > 50 momentum"})
             sell_conditions.append({"left": "rsi", "op": "<", "right": 50, "label": "RSI < 50 momentum"})
@@ -152,6 +152,11 @@ def parse_strategy_prompt(
         buy_conditions.append({"left": "close", "op": ">", "right": "resistance", "label": "Breakout above Resistance"})
         sell_conditions.append({"left": "close", "op": "<", "right": "support", "label": "Breakdown below Support"})
 
+    # Detect logical operator (OR vs AND)
+    has_or = bool(re.search(r"\bor\b", low))
+    has_and = bool(re.search(r"\band\b", low))
+    entry_logic = "OR" if (has_or and not has_and) else "AND"
+
     # Fallback if prompt was vague
     is_valid = len(buy_conditions) > 0 or len(sell_conditions) > 0
     if not is_valid:
@@ -169,7 +174,9 @@ def parse_strategy_prompt(
         "direction": direction,
         "session": session,
         "indicators": indicators,
+        "buy_logic": entry_logic,
         "buy_conditions": buy_conditions if direction in ("BOTH", "LONG") else [],
+        "sell_logic": entry_logic,
         "sell_conditions": sell_conditions if direction in ("BOTH", "SHORT") else [],
         "sl_pct": sl_pct,
         "tp_pct": tp_pct,

@@ -268,11 +268,26 @@ class ApexPilotBotRunner:
                 scanned_notes.append(f"{sym}: insufficient candles")
                 continue
 
+            htf_rules = config.get("htf_rules") or []
+            htf_tf = config.get("higher_timeframe_filter")
+            htf_tfs = list({r.get("timeframe") for r in htf_rules if r.get("timeframe")}) if htf_rules else ([htf_tf] if htf_tf else [])
+            if len(htf_tfs) > 1:
+                htf_candles: Any = {
+                    tf_i: await market_data_manager.get_candles(sym, tf_i, 220)
+                    for tf_i in htf_tfs
+                }
+            elif len(htf_tfs) == 1:
+                htf_candles = await market_data_manager.get_candles(sym, htf_tfs[0], 220)
+            else:
+                htf_candles = None
+
             bar_time = candles[-1].time
             if not force and last_bars.get(sym) == bar_time:
                 continue  # Already evaluated this candle bar
 
-            sig_side, satisfied, snap, reason = evaluate_strategy_on_candles(config, candles)
+            sig_side, satisfied, snap, reason = evaluate_strategy_on_candles(
+                config, candles, htf_candles=htf_candles
+            )
             last_bars[sym] = bar_time
             rsi_val = snap.get("rsi")
             rsi_txt = f"RSI {rsi_val:.1f}" if rsi_val is not None else "Scanned"
@@ -295,11 +310,17 @@ class ApexPilotBotRunner:
             lev = min(float(pair_ovr.get("leverage", 1.0)), float(risk_cfg["max_leverage"]), account.max_leverage)
 
             entry_ref = tick.ask if sig_side == "BUY" else tick.bid
-            sl_price = round(entry_ref * (1.0 - sl_pct / 100.0) if sig_side == "BUY" else entry_ref * (1.0 + sl_pct / 100.0), 6)
-            tp_price = round(entry_ref * (1.0 + tp_pct / 100.0) if sig_side == "BUY" else entry_ref * (1.0 - tp_pct / 100.0), 6)
-            rr = round(tp_pct / sl_pct, 2) if sl_pct > 0 else None
-
-            skip_reason: Optional[str] = None
+            from app.apexpilot.rule_engine import compute_sl_tp_prices
+            sl_price, tp_price, tp_targets, sl_err = compute_sl_tp_prices(
+                entry_ref, sig_side, {**config, "sl_pct": sl_pct, "tp_pct": tp_pct}, atr_value=snap.get("atr")
+            )
+            if sl_err or sl_price is None or tp_price is None:
+                skip_reason: Optional[str] = f"Skipped: {sl_err or 'Invalid SL/TP calculation.'}"
+                rr = None
+            else:
+                skip_reason = None
+                sl_dist_pct = abs(entry_ref - sl_price) / entry_ref * 100.0 if entry_ref > 0 else sl_pct
+                rr = round(tp_pct / sl_dist_pct, 2) if sl_dist_pct > 0 else None
             if spread_bps > float(risk_cfg["max_spread_bps"]):
                 skip_reason = f"Skipped: spread {spread_bps:.1f} bps exceeds max {risk_cfg['max_spread_bps']} bps."
             elif open_pos_count >= int(risk_cfg["max_open_positions"]):
@@ -373,6 +394,16 @@ class ApexPilotBotRunner:
                         notes=f"ApexPilot Bot '{bot.name}': {reason}",
                     ),
                 )
+                if tp_targets:
+                    pos_res = await db.execute(
+                        select(Position).where(Position.account_id == account.id, Position.symbol == sym)
+                    )
+                    opened_pos = pos_res.scalar_one_or_none()
+                    if opened_pos:
+                        opened_pos.tp_targets_json = json.dumps(tp_targets)
+                        opened_pos.initial_quantity = opened_pos.quantity
+                        opened_pos.executed_tp_indices_json = "[]"
+
                 stats["trades_count"] = int(stats.get("trades_count", 0)) + 1
                 stats["daily_trades_today"] = int(stats.get("daily_trades_today", 0)) + 1
                 open_pos_count += 1
