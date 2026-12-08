@@ -198,11 +198,12 @@ class ApexPilotBotRunner:
                     await self.evaluate_bot(db, bot)
                 await db.commit()
 
-    async def evaluate_bot(self, db: AsyncSession, bot: TradingBot) -> List[BotSignal]:
+    async def evaluate_bot(self, db: AsyncSession, bot: TradingBot, force: bool = False) -> List[BotSignal]:
         """Evaluate a single bot across its configured pairs."""
         from app.apexpilot.rule_engine import evaluate_strategy_on_candles
 
         created_signals: List[BotSignal] = []
+        scanned_notes: List[str] = []
         strat_res = await db.execute(select(Strategy).where(Strategy.id == bot.strategy_id))
         strategy = strat_res.scalar_one_or_none()
         acc_res = await db.execute(select(TradingAccount).where(TradingAccount.id == bot.account_id))
@@ -253,20 +254,26 @@ class ApexPilotBotRunner:
         for sym in symbols[: int(risk_cfg["max_simultaneous_pairs"]) * 3]:
             compat = check_pair_compatibility(sym, bot.timeframe)
             if not compat["compatible"]:
+                scanned_notes.append(f"{sym}: {compat.get('feed_status', 'UNAVAILABLE')}")
                 continue
 
             candles = await market_data_manager.get_candles(sym, bot.timeframe, 220)
             if len(candles) < 30:
+                scanned_notes.append(f"{sym}: insufficient candles")
                 continue
 
             bar_time = candles[-1].time
-            if last_bars.get(sym) == bar_time:
+            if not force and last_bars.get(sym) == bar_time:
                 continue  # Already evaluated this candle bar
 
             sig_side, satisfied, snap, reason = evaluate_strategy_on_candles(config, candles)
             last_bars[sym] = bar_time
+            rsi_val = snap.get("rsi")
+            rsi_txt = f"RSI {rsi_val:.1f}" if rsi_val is not None else "Scanned"
             if not sig_side:
+                scanned_notes.append(f"{sym}: {rsi_txt} (waiting)")
                 continue
+            scanned_notes.append(f"{sym}: {sig_side} signal!")
 
             tick = market_data_manager.get_latest_tick(sym)
             if not tick:
@@ -434,6 +441,11 @@ class ApexPilotBotRunner:
                 db.add(sig_rec)
                 created_signals.append(sig_rec)
 
+        stats["last_scan_at"] = datetime.now(timezone.utc).isoformat()
+        if scanned_notes:
+            stats["last_scan_summary"] = " | ".join(scanned_notes[:3])
+        elif not stats.get("last_scan_summary"):
+            stats["last_scan_summary"] = "Monitoring live bars"
         bot.stats_json = json.dumps(stats)
         bot.last_evaluated_bar_json = json.dumps(last_bars)
         return created_signals

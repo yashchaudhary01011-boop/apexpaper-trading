@@ -129,6 +129,8 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ action }),
     }),
+  scanBot: (botId: string) =>
+    request<any>(`/api/apexpilot/bots/${botId}/scan`, { method: "POST" }),
   deleteBot: (botId: string) =>
     request<any>(`/api/apexpilot/bots/${botId}`, { method: "DELETE" }),
   emergencyStopAll: () =>

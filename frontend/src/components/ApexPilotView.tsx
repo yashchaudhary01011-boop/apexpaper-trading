@@ -54,6 +54,7 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
   const [btStrategyId, setBtStrategyId] = useState<string>("");
   const [btSymbols, setBtSymbols] = useState<string[]>(["BTC-USD"]);
   const [btTimeframe, setBtTimeframe] = useState("15m");
+  const [btLookback, setBtLookback] = useState("365");
   const [btCapital, setBtCapital] = useState("100000");
   const [btRisk, setBtRisk] = useState("1.0");
   const [btLeverage, setBtLeverage] = useState("1");
@@ -93,6 +94,8 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
 
   useEffect(() => {
     loadAll();
+    const timer = setInterval(loadAll, 8000);
+    return () => clearInterval(timer);
   }, [loadAll]);
 
   const handleParse = async () => {
@@ -155,11 +158,58 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
         symbols: ["BTC-USD", "ETH-USD"],
       });
       setBtStrategyId(res.strategy.id);
+      const tf = pb.config?.timeframe || "15m";
+      setBtTimeframe(tf);
+      if (goBacktest) {
+        setTab("backtest");
+        const bt = await api.runBacktest({
+          strategy_id: res.strategy.id,
+          symbols: btSymbols,
+          timeframe: tf,
+          initial_capital: Number(btCapital) || 100000,
+          risk_per_trade_pct: Number(btRisk) || 1.0,
+          leverage: Number(btLeverage) || 1.0,
+          spread_bps: Number(btSpread) || 2.0,
+          commission_bps: Number(btComm) || 5.0,
+          slippage_bps: Number(btSlip) || 1.5,
+          lookback_days: Number(btLookback) || 365,
+        });
+        setBtResult(bt);
+        setBanner({
+          type: "ok",
+          msg: `Ran ${btLookback}-day backtest for '${pb.name}': ${bt.metrics.total_trades} trades (${bt.metrics.win_rate}% win rate).`,
+        });
+      } else {
+        if (res.bot?.id) {
+          await api.botAction(res.bot.id, "enable").catch(() => {});
+          await api.scanBot(res.bot.id).catch(() => {});
+        }
+        setBanner({
+          type: "ok",
+          msg: `Bot '${res.bot?.name}' created & activated — scanning live bars!`,
+        });
+        setTab("bots");
+      }
       await loadAll();
-      setBanner({ type: "ok", msg: `Cloned '${pb.name}' & created bot '${res.bot?.name}'.` });
-      setTab(goBacktest ? "backtest" : "bots");
     } catch (e: any) {
       setBanner({ type: "err", msg: e.message || "Failed to clone prebuilt strategy" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleScanBot = async (botId: string) => {
+    setBusy(true);
+    setBanner(null);
+    try {
+      const res = await api.scanBot(botId);
+      setBanner({
+        type: "ok",
+        msg: `Live Scan Complete (${res.signals_created} new signal${res.signals_created === 1 ? "" : "s"}): ${res.scan_summary}`,
+      });
+      await loadAll();
+    } catch (e: any) {
+      setBanner({ type: "err", msg: e.message || "Bot scan failed" });
     } finally {
       setBusy(false);
     }
@@ -218,6 +268,7 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
         spread_bps: Number(btSpread) || 2.0,
         commission_bps: Number(btComm) || 5.0,
         slippage_bps: Number(btSlip) || 1.5,
+        lookback_days: Number(btLookback) || 365,
       });
       setBtResult(res);
     } catch (e: any) {
@@ -421,6 +472,14 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
                         </button>
                       )}
                       <button
+                        onClick={() => handleScanBot(b.id)}
+                        disabled={busy}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-terminal-accent/20 text-terminal-accent hover:bg-terminal-accent/30 font-semibold"
+                        title="Scan live market bars right now"
+                      >
+                        <Radio className="w-3 h-3" /> Scan Now
+                      </button>
+                      <button
                         onClick={() => handleBotAction(b.id, "stop")}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-white"
                       >
@@ -477,6 +536,14 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
                     <div>Trades: <b className="text-white">{b.stats?.trades_count ?? 0}</b></div>
                     <div>Max DD: <b className="text-white">{b.risk_config?.max_drawdown_pct}%</b></div>
                     <div>Risk/Trade: <b className="text-terminal-accent">{b.risk_config?.risk_per_trade_pct}%</b></div>
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-terminal-muted bg-terminal-bg/60 px-2.5 py-1.5 rounded border border-terminal-border/40">
+                    <span>
+                      Scanner: <b className="text-terminal-text">{b.stats?.last_scan_summary || "Click Resume or Scan Now to start scanning"}</b>
+                    </span>
+                    {b.stats?.last_scan_at && (
+                      <span>{new Date(b.stats.last_scan_at).toLocaleTimeString()}</span>
+                    )}
                   </div>
                 </div>
               ))
@@ -833,6 +900,19 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
               </select>
             </div>
             <div>
+              <label className="block text-[10px] text-terminal-muted mb-1">Lookback</label>
+              <select
+                value={btLookback}
+                onChange={(e) => setBtLookback(e.target.value)}
+                className="w-full px-2 py-1.5 rounded bg-terminal-bg border border-terminal-border text-white"
+              >
+                <option value="365">1 Year (365D)</option>
+                <option value="180">6 Months (180D)</option>
+                <option value="90">3 Months (90D)</option>
+                <option value="30">30 Days</option>
+              </select>
+            </div>
+            <div>
               <label className="block text-[10px] text-terminal-muted mb-1">Capital ($)</label>
               <input type="number" value={btCapital} onChange={(e) => setBtCapital(e.target.value)} className="w-full px-2 py-1.5 rounded bg-terminal-bg border border-terminal-border font-mono text-white" />
             </div>
@@ -867,6 +947,17 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
 
           {btResult && (
             <div className="space-y-3">
+              {/* Data Window Info Bar */}
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-terminal-panel border border-terminal-border rounded-lg px-3 py-2 text-[11px] font-mono">
+                <span className="text-terminal-muted">
+                  Window: <b className="text-white">{btResult.lookback_days || btLookback} Days</b> · Bars Analyzed:{" "}
+                  <b className="text-terminal-accent">{btResult.bars_analyzed ?? "—"}</b>
+                </span>
+                <span className="px-2 py-0.5 rounded bg-terminal-bg border border-terminal-border text-terminal-muted">
+                  Feed: {btResult.data_source || "REAL_MARKET"}
+                </span>
+              </div>
+
               {/* Metrics + Robustness */}
               <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5">
                 {[
@@ -920,6 +1011,150 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
                       </div>
                     ))}
                   </div>
+                </div>
+              </div>
+
+              {/* Equity Curve & Monthly Returns */}
+              <div className="grid md:grid-cols-12 gap-3">
+                <div className="md:col-span-7 bg-terminal-panel border border-terminal-border rounded-lg p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-white">1-Year Equity Curve</span>
+                    <span
+                      className={`font-mono font-bold ${
+                        btResult.metrics.net_pnl >= 0 ? "text-terminal-bull" : "text-terminal-bear"
+                      }`}
+                    >
+                      {btResult.metrics.net_pnl >= 0 ? "+" : "-"}${Math.abs(btResult.metrics.net_pnl).toFixed(2)} (
+                      {btResult.metrics.return_pct}%)
+                    </span>
+                  </div>
+                  {btResult.equity_curve && btResult.equity_curve.length >= 2 ? (
+                    (() => {
+                      const pts = btResult.equity_curve as { time: number; equity: number }[];
+                      const minEq = Math.min(...pts.map((p) => p.equity));
+                      const maxEq = Math.max(...pts.map((p) => p.equity));
+                      const span = Math.max(1, maxEq - minEq);
+                      const w = 600;
+                      const h = 140;
+                      const poly = pts
+                        .map((p, idx) => {
+                          const x = (idx / (pts.length - 1)) * w;
+                          const y = h - 10 - ((p.equity - minEq) / span) * (h - 20);
+                          return `${x.toFixed(1)},${y.toFixed(1)}`;
+                        })
+                        .join(" ");
+                      const isUp = pts[pts.length - 1].equity >= pts[0].equity;
+                      return (
+                        <div>
+                          <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-36 bg-terminal-bg rounded border border-terminal-border/60">
+                            <polyline
+                              fill="none"
+                              stroke={isUp ? "#10B981" : "#EF4444"}
+                              strokeWidth="2.2"
+                              points={poly}
+                            />
+                          </svg>
+                          <div className="flex justify-between text-[10px] font-mono text-terminal-muted mt-1">
+                            <span>Low: ${minEq.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                            <span>Start: ${pts[0].equity.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                            <span>End: ${pts[pts.length - 1].equity.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                            <span>High: ${maxEq.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  ) : (
+                    <div className="text-terminal-muted py-8 text-center">No equity curve points.</div>
+                  )}
+                </div>
+
+                <div className="md:col-span-5 bg-terminal-panel border border-terminal-border rounded-lg p-3 space-y-2">
+                  <div className="font-bold text-white">Monthly Returns</div>
+                  {btResult.metrics.monthly_returns?.length > 0 ? (
+                    <div className="grid grid-cols-3 gap-1.5 max-h-44 overflow-y-auto">
+                      {btResult.metrics.monthly_returns.map((m: any) => (
+                        <div
+                          key={m.month}
+                          className={`p-2 rounded border font-mono text-[10px] ${
+                            m.net_pnl >= 0
+                              ? "bg-emerald-500/10 border-emerald-500/30 text-terminal-bull"
+                              : "bg-red-500/10 border-red-500/30 text-terminal-bear"
+                          }`}
+                        >
+                          <div className="text-terminal-muted">{m.month}</div>
+                          <div className="font-bold">
+                            {m.net_pnl >= 0 ? "+" : "-"}${Math.abs(m.net_pnl).toFixed(0)}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-terminal-muted py-8 text-center">No monthly trade data.</div>
+                  )}
+                </div>
+              </div>
+
+              {/* Backtest Trade-by-Trade History */}
+              <div className="bg-terminal-panel border border-terminal-border rounded-lg overflow-hidden">
+                <div className="px-3 py-2 border-b border-terminal-border flex items-center justify-between">
+                  <span className="font-bold text-white">
+                    Simulated Trade History ({btResult.trades?.length || 0} Trades)
+                  </span>
+                  <span className="text-[10px] text-terminal-muted font-mono">
+                    Showing latest {Math.min(100, btResult.trades?.length || 0)} trades
+                  </span>
+                </div>
+                <div className="overflow-x-auto max-h-80">
+                  <table className="w-full text-[11px]">
+                    <thead className="text-[10px] uppercase text-terminal-muted border-b border-terminal-border bg-terminal-bg/60 sticky top-0">
+                      <tr>
+                        <th className="text-left px-3 py-2">Date</th>
+                        <th className="text-left px-2 py-2">Symbol</th>
+                        <th className="text-left px-2 py-2">Side</th>
+                        <th className="text-right px-2 py-2">Entry</th>
+                        <th className="text-right px-2 py-2">Exit</th>
+                        <th className="text-right px-2 py-2">Reason</th>
+                        <th className="text-right px-2 py-2">R</th>
+                        <th className="text-right px-3 py-2">Net P&amp;L</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-terminal-border/40 font-mono">
+                      {(btResult.trades || []).length === 0 ? (
+                        <tr>
+                          <td colSpan={8} className="text-center py-6 text-terminal-muted">
+                            No trades triggered in this window. Try a shorter timeframe or different strategy.
+                          </td>
+                        </tr>
+                      ) : (
+                        [...(btResult.trades || [])].reverse().slice(0, 100).map((t: any, idx: number) => (
+                          <tr key={idx} className="hover:bg-terminal-card/40">
+                            <td className="px-3 py-1.5 text-terminal-muted whitespace-nowrap">
+                              {new Date((t.exit_time || t.entry_time) * 1000).toLocaleDateString()}
+                            </td>
+                            <td className="px-2 py-1.5 font-semibold text-white">{t.symbol}</td>
+                            <td
+                              className={`px-2 py-1.5 font-bold ${
+                                t.side === "LONG" ? "text-terminal-bull" : "text-terminal-bear"
+                              }`}
+                            >
+                              {t.side}
+                            </td>
+                            <td className="px-2 py-1.5 text-right">${Number(t.entry_price).toLocaleString()}</td>
+                            <td className="px-2 py-1.5 text-right">${Number(t.exit_price).toLocaleString()}</td>
+                            <td className="px-2 py-1.5 text-right text-terminal-muted">{t.close_reason}</td>
+                            <td className="px-2 py-1.5 text-right">{t.r_multiple}R</td>
+                            <td
+                              className={`px-3 py-1.5 text-right font-bold ${
+                                t.net_pnl >= 0 ? "text-terminal-bull" : "text-terminal-bear"
+                              }`}
+                            >
+                              {t.net_pnl >= 0 ? "+" : "-"}${Math.abs(t.net_pnl).toFixed(2)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
                 </div>
               </div>
             </div>

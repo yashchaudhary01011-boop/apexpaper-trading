@@ -76,6 +76,7 @@ class BacktestReq(BaseModel):
     spread_bps: float = Field(default=2.0, ge=0, le=100)
     commission_bps: float = Field(default=5.0, ge=0, le=100)
     slippage_bps: float = Field(default=1.5, ge=0, le=100)
+    lookback_days: int = Field(default=365, ge=7, le=365)
 
 
 class CreateBotReq(BaseModel):
@@ -323,6 +324,7 @@ async def execute_backtest(
         spread_bps=payload.spread_bps,
         commission_bps=payload.commission_bps,
         slippage_bps=payload.slippage_bps,
+        lookback_days=payload.lookback_days,
     )
 
     run = BacktestRun(
@@ -503,6 +505,29 @@ async def bot_action(
     await db.commit()
     await db.refresh(bot)
     return _serialize_bot(bot)
+
+
+@router.post("/bots/{bot_id}/scan")
+async def scan_bot_now(
+    bot_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(select(TradingBot).where(TradingBot.id == bot_id, TradingBot.user_id == user.id))
+    bot = res.scalar_one_or_none()
+    if not bot:
+        raise HTTPException(status_code=404, detail="Bot not found")
+    sigs = await bot_runner.evaluate_bot(db, bot, force=True)
+    await db.commit()
+    await db.refresh(bot)
+    s_res = await db.execute(select(Strategy).where(Strategy.id == bot.strategy_id))
+    strat = s_res.scalar_one_or_none()
+    serialized = _serialize_bot(bot, strat.name if strat else "")
+    return {
+        "bot": serialized,
+        "signals_created": len(sigs),
+        "scan_summary": serialized["stats"].get("last_scan_summary", "Scanned"),
+    }
 
 
 @router.delete("/bots/{bot_id}")
