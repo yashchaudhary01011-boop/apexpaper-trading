@@ -285,15 +285,15 @@ export default function PositionsOrdersPanel({
           <table className="hidden md:table w-full text-xs">
             <thead className="text-[10px] uppercase text-terminal-muted border-b border-terminal-border bg-terminal-bg/60 sticky top-0">
               <tr>
-                <th className="text-left px-3 py-2">Symbol</th>
-                <th className="text-left px-2 py-2">Side</th>
-                <th className="text-right px-2 py-2">Qty</th>
-                <th className="text-right px-2 py-2">Entry</th>
-                <th className="text-right px-2 py-2">Mark</th>
-                <th className="text-right px-2 py-2">Liq.</th>
-                <th className="text-right px-2 py-2">SL / TP / Trail</th>
-                <th className="text-right px-2 py-2">Unrealized P&amp;L</th>
-                <th className="text-right px-3 py-2">Close / Edit</th>
+                <th className="text-left px-2 py-2">Symbol</th>
+                <th className="text-left px-1.5 py-2">Side</th>
+                <th className="text-right px-1.5 py-2">Qty</th>
+                <th className="text-right px-1.5 py-2">Entry</th>
+                <th className="text-right px-1.5 py-2">Mark</th>
+                <th className="text-right px-1.5 py-2 hidden xl:table-cell">Liq.</th>
+                <th className="text-right px-1.5 py-2">SL / TP</th>
+                <th className="text-right px-1.5 py-2">Unrealized P&amp;L</th>
+                <th className="text-right px-2 py-2">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-terminal-border/40">
@@ -335,7 +335,7 @@ export default function PositionsOrdersPanel({
                     <td className="px-2 py-2 text-right font-mono">
                       {quoteSym(pos.symbol)}{pos.mark_price.toLocaleString()}
                     </td>
-                    <td className="px-2 py-2 text-right font-mono text-terminal-warn">
+                    <td className="px-1.5 py-2 text-right font-mono text-terminal-warn hidden xl:table-cell">
                       {pos.liquidation_price ? `${quoteSym(pos.symbol)}${pos.liquidation_price.toLocaleString()}` : "—"}
                     </td>
                     <td className="px-2 py-2 text-right font-mono">

@@ -22,22 +22,49 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const res = await fetch(`${API_URL}${path}`, {
-    ...options,
-    headers,
-  });
+  const method = (options.method || "GET").toUpperCase();
+  const timeoutMs = path.includes("/backtest") ? 60000 : 25000;
+  const maxAttempts = method === "GET" ? 2 : 1;
 
-  if (!res.ok) {
-    let msg = `Request failed (${res.status})`;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const err = await res.json();
-      msg = err.detail || msg;
-    } catch {
-      // ignore
+      const res = await fetch(`${API_URL}${path}`, {
+        ...options,
+        headers,
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (!res.ok) {
+        if (attempt < maxAttempts && (res.status === 502 || res.status === 503)) {
+          await new Promise((r) => setTimeout(r, 600));
+          continue;
+        }
+        let msg = `Request failed (${res.status})`;
+        try {
+          const err = await res.json();
+          msg = err.detail || msg;
+        } catch {
+          // ignore
+        }
+        throw new Error(msg);
+      }
+      return res.json();
+    } catch (err: any) {
+      clearTimeout(timer);
+      if (attempt < maxAttempts && err?.name !== "AbortError") {
+        await new Promise((r) => setTimeout(r, 600));
+        continue;
+      }
+      if (err?.name === "AbortError") {
+        throw new Error("Request timed out. Please retry.");
+      }
+      throw err;
     }
-    throw new Error(msg);
   }
-  return res.json();
+  throw new Error("Request failed");
 }
 
 export const api = {

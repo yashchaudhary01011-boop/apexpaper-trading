@@ -42,6 +42,7 @@ export default function OrderPanel({
   const [strategyTag, setStrategyTag] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+  const [confirmPending, setConfirmPending] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; msg: string } | null>(null);
 
   const refPrice = useMemo(() => {
@@ -108,8 +109,15 @@ export default function OrderPanel({
     }
   };
 
+  const isHighRiskOrder = leverage >= 5 || (account.equity > 0 && notional > account.equity * 0.5);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isHighRiskOrder && !confirmPending) {
+      setConfirmPending(true);
+      return;
+    }
+    setConfirmPending(false);
     setSubmitting(true);
     setFeedback(null);
     try {
@@ -452,18 +460,36 @@ export default function OrderPanel({
           </div>
         )}
 
-        <div className="sticky bottom-0 pt-2 pb-1 bg-terminal-panel">
+        <div className="sticky bottom-0 pt-2 pb-1 bg-terminal-panel space-y-1.5">
+          {confirmPending && (
+            <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/40 text-amber-300 text-[11px] flex items-center justify-between gap-2">
+              <span>
+                High-risk order ({leverage}x · ${notional.toFixed(0)} notional). Tap again to confirm.
+              </span>
+              <button
+                type="button"
+                onClick={() => setConfirmPending(false)}
+                className="underline text-white shrink-0"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
           <button
             type="submit"
             disabled={submitting || !latestTick || account.is_trading_halted}
             className={`w-full py-3 rounded-xl font-bold text-xs text-white shadow-lg transition disabled:opacity-50 ${
-              side === "BUY"
+              confirmPending
+                ? "bg-amber-600 hover:bg-amber-500 shadow-amber-950/50"
+                : side === "BUY"
                 ? "bg-terminal-bull hover:bg-emerald-600 shadow-emerald-950/50"
                 : "bg-terminal-bear hover:bg-red-600 shadow-red-950/50"
             }`}
           >
             {submitting
               ? "Simulating Execution..."
+              : confirmPending
+              ? `Confirm ${side === "BUY" ? "Buy / Long" : "Sell / Short"} ${instrument.base_asset}`
               : `${side === "BUY" ? "Buy / Long" : "Sell / Short"} ${instrument.base_asset}`}
           </button>
         </div>

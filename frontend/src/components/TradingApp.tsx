@@ -193,12 +193,13 @@ export default function TradingApp() {
     };
   }, [user, nav, mobileTab]);
 
-  // WebSocket live stream with auto-reconnect
+  // WebSocket live stream with auto-reconnect & missed-event recovery
   useEffect(() => {
     if (!user) return;
     let alive = true;
     let timer: ReturnType<typeof setTimeout>;
     let pingTimer: ReturnType<typeof setInterval>;
+    let hadConnectedOnce = false;
 
     const connect = () => {
       if (!alive) return;
@@ -209,6 +210,13 @@ export default function TradingApp() {
 
       ws.onopen = () => {
         setWsConnected(true);
+        if (hadConnectedOnce) {
+          const targetId = activeAccountIdRef.current;
+          if (targetId) refreshAccountData(targetId);
+          api.getBotSignals().then(setBotSignals).catch(() => {});
+          api.getBotNotifications().then(setNotifications).catch(() => {});
+        }
+        hadConnectedOnce = true;
         pingTimer = setInterval(() => {
           if (ws.readyState === WebSocket.OPEN) ws.send("ping");
         }, 5000);
@@ -351,6 +359,16 @@ export default function TradingApp() {
   const activePositionForChart = useMemo(
     () => livePositions.find((p) => p.symbol === selectedSymbol) || null,
     [livePositions, selectedSymbol]
+  );
+
+  const pendingOrdersForChart = useMemo(
+    () =>
+      orders.filter(
+        (o) =>
+          o.symbol === selectedSymbol &&
+          (o.status === "PENDING" || o.status === "PARTIALLY_FILLED")
+      ),
+    [orders, selectedSymbol]
   );
 
   if (!authChecked) {
@@ -856,11 +874,7 @@ export default function TradingApp() {
                   instrument={selectedInstrument}
                   latestTick={activeTick}
                   activePosition={activePositionForChart}
-                  pendingOrders={orders.filter(
-                    (o) =>
-                      o.symbol === selectedSymbol &&
-                      (o.status === "PENDING" || o.status === "PARTIALLY_FILLED")
-                  )}
+                  pendingOrders={pendingOrdersForChart}
                   botSignals={botSignals}
                 />
               </div>

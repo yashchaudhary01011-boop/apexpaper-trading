@@ -1113,7 +1113,33 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
                     Showing latest {Math.min(100, btResult.trades?.length || 0)} trades
                   </span>
                 </div>
-                <div className="overflow-x-auto max-h-80">
+                <div className="md:hidden divide-y divide-terminal-border/40 max-h-80 overflow-y-auto">
+                  {(btResult.trades || []).length === 0 ? (
+                    <div className="text-center py-6 text-terminal-muted">
+                      No trades triggered in this window. Try a shorter timeframe or different strategy.
+                    </div>
+                  ) : (
+                    [...(btResult.trades || [])].reverse().slice(0, 100).map((t: any, idx: number) => (
+                      <div key={idx} className="p-2.5 space-y-1 font-mono text-[11px]">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-bold text-white">{t.symbol}</span>
+                            <span className={`font-bold ${t.side === "LONG" ? "text-terminal-bull" : "text-terminal-bear"}`}>{t.side}</span>
+                            <span className="text-[10px] text-terminal-muted">{t.close_reason}</span>
+                          </div>
+                          <span className={`font-bold ${t.net_pnl >= 0 ? "text-terminal-bull" : "text-terminal-bear"}`}>
+                            {t.net_pnl >= 0 ? "+" : "-"}${Math.abs(t.net_pnl).toFixed(2)} ({t.r_multiple}R)
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-[10px] text-terminal-muted">
+                          <span>{new Date((t.exit_time || t.entry_time) * 1000).toLocaleDateString()}</span>
+                          <span>${Number(t.entry_price).toLocaleString()} → ${Number(t.exit_price).toLocaleString()}</span>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div className="hidden md:block overflow-x-auto max-h-80">
                   <table className="w-full text-[11px]">
                     <thead className="text-[10px] uppercase text-terminal-muted border-b border-terminal-border bg-terminal-bg/60 sticky top-0">
                       <tr>
