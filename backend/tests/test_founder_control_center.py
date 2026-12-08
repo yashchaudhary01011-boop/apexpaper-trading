@@ -4,22 +4,47 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
 
 from app.core.database import AsyncSessionLocal
+from app.core.security import create_access_token, hash_password
 from app.main import app
-from app.models.beta import UserSession
+from app.models.beta import BetaInvite, UserSession
+from app.models.user import User
 
 
 @pytest.mark.asyncio
 async def test_founder_rbac_live_monitor_audit_and_persistence():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # 1. Admin (demo_trader) token
-        admin_tok = (await client.post("/api/auth/demo")).json()["access_token"]
+        # 1. Verify demo_trader is strictly USER and blocked from Founder Control Center
+        demo_res = await client.post("/api/auth/demo")
+        assert demo_res.status_code == 200
+        assert demo_res.json()["user"]["role"] == "USER"
+        assert demo_res.json()["user"]["is_admin"] is False
+        demo_hdr = {"Authorization": f"Bearer {demo_res.json()['access_token']}"}
+        assert (await client.get("/api/founder/overview", headers=demo_hdr)).status_code == 403
+
+        # Seed explicit Founder ADMIN account + closed-beta invite
+        async with AsyncSessionLocal() as db:
+            adm = (await db.execute(select(User).where(User.email == "founder_cc@apexpaper.local"))).scalar_one_or_none()
+            if not adm:
+                adm = User(
+                    email="founder_cc@apexpaper.local",
+                    username="founder_cc",
+                    hashed_password=hash_password("FounderPass123!"),
+                    is_admin=True,
+                    role="ADMIN",
+                    beta_status="APPROVED",
+                )
+                db.add(adm)
+            db.add(BetaInvite(code="FCC-TEST-1", max_uses=5))
+            await db.commit()
+            await db.refresh(adm)
+            admin_tok = create_access_token(adm.id)
         admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
 
-        # 2. Register a normal USER
+        # 2. Register a normal USER with invite code
         reg = await client.post(
             "/api/auth/register",
-            json={"email": "founder_test_u1@test.com", "username": "founder_u1", "password": "Password123!"},
+            json={"email": "founder_test_u1@test.com", "username": "founder_u1", "password": "Password123!", "invite_code": "FCC-TEST-1"},
         )
         if reg.status_code == 400:
             reg = await client.post(

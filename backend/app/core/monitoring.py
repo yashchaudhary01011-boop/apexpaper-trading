@@ -20,7 +20,7 @@ async def get_or_create_beta_access(db: AsyncSession) -> BetaAccessConfig:
     res = await db.execute(select(BetaAccessConfig).where(BetaAccessConfig.id == "default"))
     cfg = res.scalar_one_or_none()
     if not cfg:
-        cfg = BetaAccessConfig(id="default", invite_only_enabled=False, max_beta_users=50)
+        cfg = BetaAccessConfig(id="default", invite_only_enabled=True, max_beta_users=50)
         db.add(cfg)
         await db.flush()
     return cfg

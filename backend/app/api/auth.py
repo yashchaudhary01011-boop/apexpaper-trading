@@ -4,6 +4,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.monitoring import get_or_create_beta_access, record_product_event
 from app.core.rate_limit import rate_limit_auth
@@ -53,12 +54,14 @@ async def register(payload: UserRegister, db: AsyncSession = Depends(get_db)):
     if dup.scalar_one_or_none():
         raise HTTPException(status_code=400, detail="Email or username already registered")
 
+    settings = get_settings()
+    is_founder = bool(settings.FOUNDER_EMAIL and payload.email.lower() == settings.FOUNDER_EMAIL.lower())
     user = User(
         email=payload.email,
         username=payload.username,
         hashed_password=hash_password(payload.password),
-        is_admin=False,
-        role="USER",
+        is_admin=is_founder,
+        role="ADMIN" if is_founder else "USER",
         beta_status="APPROVED",
     )
     db.add(user)
@@ -117,8 +120,8 @@ async def demo_login(db: AsyncSession = Depends(get_db)):
             email="demo@apexpaper.local",
             username="demo_trader",
             hashed_password=hash_password("DemoTrader123!"),
-            is_admin=True,
-            role="ADMIN",
+            is_admin=False,
+            role="USER",
             beta_status="APPROVED",
         )
         db.add(user)
@@ -133,6 +136,12 @@ async def demo_login(db: AsyncSession = Depends(get_db)):
                 daily_start_equity=100000.0,
             )
         )
+        await db.commit()
+        await db.refresh(user)
+    elif user.is_admin or user.role == "ADMIN":
+        # Strictly revoke ADMIN privileges from shared demo_trader account
+        user.is_admin = False
+        user.role = "USER"
         await db.commit()
         await db.refresh(user)
 

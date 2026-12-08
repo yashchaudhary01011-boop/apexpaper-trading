@@ -1,18 +1,44 @@
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 
+from app.core.database import AsyncSessionLocal
+from app.core.security import create_access_token, hash_password
 from app.main import app
+from app.models.user import User
 
 
 @pytest.mark.asyncio
 async def test_closed_beta_access_analytics_feedback_and_admin():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Demo user is admin
-        admin_tok = (await client.post("/api/auth/demo")).json()["access_token"]
+        # Verify demo_trader is strictly non-admin USER
+        demo_res = await client.post("/api/auth/demo")
+        assert demo_res.status_code == 200
+        demo_tok = demo_res.json()["access_token"]
+        assert demo_res.json()["user"]["is_admin"] is False
+        assert demo_res.json()["user"]["role"] == "USER"
+        assert (await client.get("/api/beta/admin/dashboard", headers={"Authorization": f"Bearer {demo_tok}"})).status_code == 403
+
+        # Seed explicit Founder ADMIN account
+        async with AsyncSessionLocal() as db:
+            adm = (await db.execute(select(User).where(User.email == "founder_beta@apexpaper.local"))).scalar_one_or_none()
+            if not adm:
+                adm = User(
+                    email="founder_beta@apexpaper.local",
+                    username="founder_beta",
+                    hashed_password=hash_password("FounderPass123!"),
+                    is_admin=True,
+                    role="ADMIN",
+                    beta_status="APPROVED",
+                )
+                db.add(adm)
+                await db.commit()
+                await db.refresh(adm)
+            admin_tok = create_access_token(adm.id)
         admin_hdr = {"Authorization": f"Bearer {admin_tok}"}
 
-        # 1. Enable invite-only mode and generate an invite
+        # 1. Verify invite-only mode is ON by default and generate an invite
         upd = await client.patch(
             "/api/beta/admin/access",
             json={"invite_only_enabled": True, "max_beta_users": 50},
@@ -87,10 +113,3 @@ async def test_closed_beta_access_analytics_feedback_and_admin():
         assert dash["first_trade_conversion_pct"] > 0
         assert "reliability" in dash
         assert any("[REDACTED]" in f["message"] for f in dash["recent_feedback"])
-
-        # Restore invite-only to False so other tests can register freely
-        await client.patch(
-            "/api/beta/admin/access",
-            json={"invite_only_enabled": False},
-            headers=admin_hdr,
-        )

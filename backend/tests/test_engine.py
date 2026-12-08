@@ -232,13 +232,19 @@ async def test_admin_config_guard_and_trailing_stop_scale_in():
     seed_fresh_tick("BTC-USD", 95000.0)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
-        # Register non-admin user
+        # Register non-admin user using closed-beta invite
+        from app.core.database import AsyncSessionLocal as _ASL
+        from app.models.beta import BetaInvite as _BI
+        async with _ASL() as _db:
+            _db.add(_BI(code="ENG-TEST-1", max_uses=5))
+            await _db.commit()
         reg = await client.post(
             "/api/auth/register",
             json={
                 "email": "nonadmin_p1@example.com",
                 "username": "nonadmin_p1",
                 "password": "Password123!",
+                "invite_code": "ENG-TEST-1",
             },
         )
         assert reg.status_code == 200

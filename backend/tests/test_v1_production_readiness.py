@@ -17,23 +17,28 @@ async def test_user_isolation_and_auth_guards():
         unauth = await client.get("/api/accounts")
         assert unauth.status_code in (401, 403)
 
-        # Register two distinct users
+        # Register two distinct users using closed-beta invite
+        from app.models.beta import BetaInvite
+        async with AsyncSessionLocal() as db:
+            db.add(BetaInvite(code="ISO-TEST-1", max_uses=5))
+            await db.commit()
+
         r1 = await client.post(
             "/api/auth/register",
-            json={"email": "iso_a@test.com", "username": "iso_user_a", "password": "Password123!"},
+            json={"email": "iso_a@test.com", "username": "iso_user_a", "password": "Password123!", "invite_code": "ISO-TEST-1"},
         )
         if r1.status_code != 200:
-            r1 = await client.post("/api/auth/login", json={"username": "iso_user_a", "password": "Password123!"})
+            r1 = await client.post("/api/auth/login", json={"username_or_email": "iso_user_a", "password": "Password123!"})
         t1 = r1.json()["access_token"]
         h1 = {"Authorization": f"Bearer {t1}"}
         acc1 = (await client.get("/api/accounts", headers=h1)).json()[0]["id"]
 
         r2 = await client.post(
             "/api/auth/register",
-            json={"email": "iso_b@test.com", "username": "iso_user_b", "password": "Password123!"},
+            json={"email": "iso_b@test.com", "username": "iso_user_b", "password": "Password123!", "invite_code": "ISO-TEST-1"},
         )
         if r2.status_code != 200:
-            r2 = await client.post("/api/auth/login", json={"username": "iso_user_b", "password": "Password123!"})
+            r2 = await client.post("/api/auth/login", json={"username_or_email": "iso_user_b", "password": "Password123!"})
         t2 = r2.json()["access_token"]
         h2 = {"Authorization": f"Bearer {t2}"}
 

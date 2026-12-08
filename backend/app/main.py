@@ -4,13 +4,17 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
+from sqlalchemy import select
 from app.api import accounts, analytics, apexpilot, auth, beta, config, founder, market, orders, positions, trades, ws
 from app.apexpilot.bot_runner import bot_runner
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, init_db
-from app.core.monitoring import record_reliability_event
+from app.core.monitoring import get_or_create_beta_access, record_reliability_event
+from app.core.security import hash_password
 from app.engine.execution import execution_engine, get_or_create_sim_config
 from app.market_data.manager import market_data_manager
+from app.models.account import TradingAccount
+from app.models.user import User
 
 settings = get_settings()
 logging.basicConfig(
@@ -25,6 +29,41 @@ async def lifespan(app: FastAPI):
     async with AsyncSessionLocal() as db:
         cfg = await get_or_create_sim_config(db)
         market_data_manager.set_mcx_premium_pct(cfg.mcx_premium_pct)
+        await get_or_create_beta_access(db)
+        # Ensure shared demo_trader never retains ADMIN privileges
+        demo_u = (await db.execute(select(User).where(User.username == "demo_trader"))).scalar_one_or_none()
+        if demo_u and (demo_u.is_admin or demo_u.role == "ADMIN"):
+            demo_u.is_admin = False
+            demo_u.role = "USER"
+        # Seed or promote configured Founder ADMIN account if FOUNDER_EMAIL is set
+        if settings.FOUNDER_EMAIL:
+            f_user = (await db.execute(select(User).where(User.email == settings.FOUNDER_EMAIL))).scalar_one_or_none()
+            if f_user:
+                f_user.is_admin = True
+                f_user.role = "ADMIN"
+                f_user.beta_status = "APPROVED"
+            elif settings.FOUNDER_PASSWORD:
+                f_user = User(
+                    email=settings.FOUNDER_EMAIL,
+                    username=settings.FOUNDER_USERNAME or "founder",
+                    hashed_password=hash_password(settings.FOUNDER_PASSWORD),
+                    is_admin=True,
+                    role="ADMIN",
+                    beta_status="APPROVED",
+                )
+                db.add(f_user)
+                await db.flush()
+                db.add(
+                    TradingAccount(
+                        user_id=f_user.id,
+                        name="Founder Paper Account",
+                        initial_balance=100000.0,
+                        balance=100000.0,
+                        peak_equity=100000.0,
+                        daily_start_equity=100000.0,
+                    )
+                )
+        await db.commit()
     market_data_manager.register_tick_callback(execution_engine.on_market_tick)
     await market_data_manager.start()
     await bot_runner.start()

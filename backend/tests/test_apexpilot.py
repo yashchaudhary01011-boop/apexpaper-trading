@@ -206,10 +206,15 @@ async def test_apexpilot_full_e2e_workflow():
         assert dash["active_bots"] == 0
         assert dash["total_signals"] >= 1
 
-        # 12. User Isolation Check
+        # 12. User Isolation Check (via BetaInvite)
+        from app.core.database import AsyncSessionLocal as _ASL
+        from app.models.beta import BetaInvite as _BI
+        async with _ASL() as _db:
+            _db.add(_BI(code="PILOT-ISO-1", max_uses=5))
+            await _db.commit()
         reg2 = await client.post(
             "/api/auth/register",
-            json={"email": "iso_pilot@example.com", "username": "iso_pilot", "password": "Password123!"},
+            json={"email": "iso_pilot@example.com", "username": "iso_pilot", "password": "Password123!", "invite_code": "PILOT-ISO-1"},
         )
         h2 = {"Authorization": f"Bearer {reg2.json()['access_token']}"}
         iso = await client.post(f"/api/apexpilot/bots/{bot['id']}/action", json={"action": "enable"}, headers=h2)
