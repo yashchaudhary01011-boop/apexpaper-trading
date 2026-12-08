@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Activity, ShieldCheck, Zap, ArrowRight } from "lucide-react";
 import { api, setToken } from "@/lib/api";
 import { User } from "@/types/trading";
@@ -14,8 +14,14 @@ export default function AuthScreen({ onAuthenticated }: Props) {
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+  const [betaStatus, setBetaStatus] = useState<{ invite_only_enabled: boolean; spots_remaining: number } | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.getBetaAccessStatus().then(setBetaStatus).catch(() => {});
+  }, []);
 
   const handleDemo = async () => {
     setLoading(true);
@@ -39,7 +45,7 @@ export default function AuthScreen({ onAuthenticated }: Props) {
       const res =
         mode === "login"
           ? await api.login(username || email, password)
-          : await api.register(email, username, password);
+          : await api.register(email, username, password, inviteCode);
       setToken(res.access_token);
       onAuthenticated(res.user);
     } catch (e: any) {
@@ -173,17 +179,34 @@ export default function AuthScreen({ onAuthenticated }: Props) {
 
           <form onSubmit={handleSubmit} className="space-y-3.5">
             {mode === "register" && (
-              <div>
-                <label className="block text-xs text-terminal-muted mb-1">Email</label>
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="trader@example.com"
-                  className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-sm text-white focus:outline-none focus:border-terminal-accent"
-                />
-              </div>
+              <>
+                <div>
+                  <label className="block text-xs text-terminal-muted mb-1">Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="trader@example.com"
+                    className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-border text-sm text-white focus:outline-none focus:border-terminal-accent"
+                  />
+                </div>
+                {betaStatus?.invite_only_enabled && (
+                  <div>
+                    <label className="block text-xs text-terminal-muted mb-1">
+                      Beta Invite Code ({betaStatus.spots_remaining} spots left)
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={inviteCode}
+                      onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                      placeholder="BETA-XXXXXX"
+                      className="w-full px-3 py-2 rounded-lg bg-terminal-bg border border-terminal-accent/50 text-sm font-mono text-white focus:outline-none focus:border-terminal-accent"
+                    />
+                  </div>
+                )}
+              </>
             )}
 
             <div>

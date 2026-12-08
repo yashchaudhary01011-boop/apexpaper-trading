@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
+from app.core.monitoring import record_reliability_event
 from app.core.rate_limit import rate_limit_orders
 from app.engine.execution import execution_engine
 from app.models.account import TradingAccount
@@ -30,7 +31,11 @@ async def place_order(
     account = res.scalar_one_or_none()
     if not account:
         raise HTTPException(status_code=404, detail="Trading account not found")
-    return await execution_engine.submit_order(db, account, payload)
+    try:
+        return await execution_engine.submit_order(db, account, payload)
+    except HTTPException as exc:
+        await record_reliability_event("failed_order", "warning", payload.symbol, str(exc.detail))
+        raise
 
 
 @router.get("", response_model=List[OrderResponse])

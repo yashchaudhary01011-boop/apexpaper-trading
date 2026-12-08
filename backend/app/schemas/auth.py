@@ -7,6 +7,7 @@ class UserRegister(BaseModel):
     email: EmailStr
     username: str = Field(min_length=3, max_length=64)
     password: str = Field(min_length=6, max_length=128)
+    invite_code: Optional[str] = Field(default=None, max_length=32)
 
 
 class UserLogin(BaseModel):

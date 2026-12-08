@@ -8,11 +8,14 @@ import {
   BookOpen,
   Bot,
   CandlestickChart as ChartIcon,
+  HelpCircle,
   Layers,
   ListFilter,
   LogOut,
   Menu,
+  MessageSquarePlus,
   Settings,
+  Shield,
   Wallet,
   Wifi,
   WifiOff,
@@ -42,9 +45,12 @@ import JournalView from "@/components/JournalView";
 import PortfolioView from "@/components/PortfolioView";
 import SettingsView from "@/components/SettingsView";
 import ApexPilotView from "@/components/ApexPilotView";
+import OnboardingTour from "@/components/OnboardingTour";
+import FeedbackModal from "@/components/FeedbackModal";
+import BetaAdminView from "@/components/BetaAdminView";
 
-type NavTab = "terminal" | "apexpilot" | "portfolio" | "analytics" | "journal" | "settings";
-type MobileTab = "markets" | "trade" | "positions" | "apexpilot" | "portfolio" | "analytics" | "journal" | "settings";
+type NavTab = "terminal" | "apexpilot" | "portfolio" | "analytics" | "journal" | "settings" | "beta_admin";
+type MobileTab = "markets" | "trade" | "positions" | "apexpilot" | "portfolio" | "analytics" | "journal" | "settings" | "beta_admin";
 
 export default function TradingApp() {
   const [user, setUser] = useState<User | null>(null);
@@ -55,6 +61,9 @@ export default function TradingApp() {
   const [orderSheetOpen, setOrderSheetOpen] = useState(false);
   const [orderSheetSide, setOrderSheetSide] = useState<"BUY" | "SELL">("BUY");
   const [showMobileMenu, setShowMobileMenu] = useState(false);
+  const [showOnboarding, setShowOnboarding] = useState(false);
+  const [showFeedback, setShowFeedback] = useState(false);
+  const [lastErrorCtx, setLastErrorCtx] = useState("");
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [selectedSymbol, setSelectedSymbol] = useState<string>("BTC-USD");
   const [ticks, setTicks] = useState<Record<string, MarketTick>>({});
@@ -136,6 +145,15 @@ export default function TradingApp() {
         }
       })
       .catch(() => {});
+
+    try {
+      if (!localStorage.getItem(`apexpaper_onboarded_${user.id}`)) {
+        setShowOnboarding(true);
+      }
+    } catch {
+      // ignore
+    }
+    api.trackBetaEvent("first_chart_viewed", { symbol: selectedSymbol });
   }, [user]);
 
   useEffect(() => {
@@ -338,16 +356,15 @@ export default function TradingApp() {
           </div>
 
           <nav className="hidden lg:flex items-center gap-0.5 xl:gap-1 shrink-0">
-            {(
-              [
-                { id: "terminal", label: "Terminal", icon: ChartIcon },
-                { id: "apexpilot", label: "ApexPilot AI", icon: Bot },
-                { id: "portfolio", label: "Portfolio", icon: Wallet },
-                { id: "analytics", label: "Analytics", icon: BarChart3 },
-                { id: "journal", label: "Journal", icon: BookOpen },
-                { id: "settings", label: "Settings", icon: Settings },
-              ] as const
-            ).map((item) => {
+            {[
+              { id: "terminal" as const, label: "Terminal", icon: ChartIcon },
+              { id: "apexpilot" as const, label: "ApexPilot AI", icon: Bot },
+              { id: "portfolio" as const, label: "Portfolio", icon: Wallet },
+              { id: "analytics" as const, label: "Analytics", icon: BarChart3 },
+              { id: "journal" as const, label: "Journal", icon: BookOpen },
+              { id: "settings" as const, label: "Settings", icon: Settings },
+              ...(user.is_admin ? [{ id: "beta_admin" as const, label: "Beta Admin", icon: Shield }] : []),
+            ].map((item) => {
               const Icon = item.icon;
               return (
                 <button
@@ -355,6 +372,7 @@ export default function TradingApp() {
                   onClick={() => {
                     setShowNotifs(false);
                     setNav(item.id);
+                    api.trackBetaEvent("feature_used", { feature: item.id });
                   }}
                   className={`flex items-center gap-1.5 px-2 xl:px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition ${
                     nav === item.id
@@ -480,6 +498,22 @@ export default function TradingApp() {
           </div>
 
           <button
+            onClick={() => setShowFeedback(true)}
+            className="hidden sm:flex p-1.5 rounded-md bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-white"
+            title="Beta Feedback & Support"
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            onClick={() => setShowOnboarding(true)}
+            className="hidden sm:flex p-1.5 rounded-md bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-white"
+            title="Quick Onboarding Guide"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+          </button>
+
+          <button
             onClick={() => {
               setToken(null);
               setUser(null);
@@ -516,6 +550,8 @@ export default function TradingApp() {
               onSelect={(sym) => {
                 setSelectedSymbol(sym);
                 setMobileTab("trade");
+                api.trackBetaEvent("first_market_opened", { symbol: sym });
+                api.trackBetaEvent("first_chart_viewed", { symbol: sym });
               }}
             />
           </div>
@@ -697,23 +733,26 @@ export default function TradingApp() {
         {(mobileTab === "portfolio" ||
           mobileTab === "analytics" ||
           mobileTab === "journal" ||
-          mobileTab === "settings") &&
+          mobileTab === "settings" ||
+          mobileTab === "beta_admin") &&
           activeAccount && (
             <div className="flex-1 flex flex-col overflow-hidden">
               {/* Mobile Account Sub-Nav Pills */}
               <div className="px-2 py-2 bg-terminal-panel/80 border-b border-terminal-border flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
-                {(
-                  [
-                    { id: "portfolio", label: "Portfolio" },
-                    { id: "analytics", label: "Analytics" },
-                    { id: "journal", label: "Journal" },
-                    { id: "settings", label: "Settings" },
-                  ] as const
-                ).map((sub) => (
+                {[
+                  { id: "portfolio" as const, label: "Portfolio" },
+                  { id: "analytics" as const, label: "Analytics" },
+                  { id: "journal" as const, label: "Journal" },
+                  { id: "settings" as const, label: "Settings" },
+                  ...(user.is_admin ? [{ id: "beta_admin" as const, label: "Beta Admin" }] : []),
+                ].map((sub) => (
                   <button
                     key={sub.id}
                     type="button"
-                    onClick={() => setMobileTab(sub.id)}
+                    onClick={() => {
+                      setMobileTab(sub.id);
+                      api.trackBetaEvent("feature_used", { feature: sub.id });
+                    }}
                     className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition ${
                       mobileTab === sub.id
                         ? "bg-terminal-accent text-white"
@@ -748,6 +787,7 @@ export default function TradingApp() {
                     onUpdated={(cfg) => setSimConfig(cfg)}
                   />
                 )}
+                {mobileTab === "beta_admin" && user.is_admin && <BetaAdminView />}
               </div>
             </div>
           )}
@@ -840,6 +880,8 @@ export default function TradingApp() {
             onUpdated={(cfg) => setSimConfig(cfg)}
           />
         )}
+
+        {nav === "beta_admin" && user.is_admin && <BetaAdminView />}
       </div>
       </main>
 
@@ -933,6 +975,7 @@ export default function TradingApp() {
                 onOrderPlaced={() => {
                   refreshAccountData(activeAccount.id);
                   setOrderSheetOpen(false);
+                  api.trackBetaEvent("first_paper_trade_placed", { symbol: selectedSymbol });
                 }}
               />
             </div>
@@ -966,14 +1009,13 @@ export default function TradingApp() {
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  { id: "analytics", label: "Analytics", icon: BarChart3 },
-                  { id: "journal", label: "Trade Journal", icon: BookOpen },
-                  { id: "settings", label: "Sim Settings", icon: Settings },
-                  { id: "portfolio", label: "Accounts", icon: Wallet },
-                ] as const
-              ).map((item) => {
+              {[
+                { id: "analytics" as const, label: "Analytics", icon: BarChart3 },
+                { id: "journal" as const, label: "Trade Journal", icon: BookOpen },
+                { id: "settings" as const, label: "Sim Settings", icon: Settings },
+                { id: "portfolio" as const, label: "Accounts", icon: Wallet },
+                ...(user.is_admin ? [{ id: "beta_admin" as const, label: "Beta Admin", icon: Shield }] : []),
+              ].map((item) => {
                 const Icon = item.icon;
                 return (
                   <button
@@ -982,6 +1024,7 @@ export default function TradingApp() {
                     onClick={() => {
                       setMobileTab(item.id);
                       setShowMobileMenu(false);
+                      api.trackBetaEvent("feature_used", { feature: item.id });
                     }}
                     className="flex items-center gap-2.5 p-3 rounded-xl bg-terminal-bg border border-terminal-border text-xs font-semibold text-white hover:border-terminal-accent"
                   >
@@ -990,6 +1033,31 @@ export default function TradingApp() {
                   </button>
                 );
               })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileMenu(false);
+                  setShowFeedback(true);
+                }}
+                className="flex items-center justify-center gap-2 p-2.5 rounded-xl bg-terminal-bg border border-terminal-border text-xs font-semibold text-white hover:border-terminal-accent"
+              >
+                <MessageSquarePlus className="w-4 h-4 text-terminal-accent" />
+                <span>Feedback / Bug</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileMenu(false);
+                  setShowOnboarding(true);
+                }}
+                className="flex items-center justify-center gap-2 p-2.5 rounded-xl bg-terminal-bg border border-terminal-border text-xs font-semibold text-white hover:border-terminal-accent"
+              >
+                <HelpCircle className="w-4 h-4 text-terminal-accent" />
+                <span>Quick Guide</span>
+              </button>
             </div>
 
             <button
@@ -1006,6 +1074,48 @@ export default function TradingApp() {
             </button>
           </div>
         </div>
+      )}
+
+      {showOnboarding && (
+        <OnboardingTour
+          onComplete={() => {
+            setShowOnboarding(false);
+            try {
+              localStorage.setItem(`apexpaper_onboarded_${user.id}`, "1");
+            } catch {}
+            api.trackBetaEvent("onboarding_completed");
+          }}
+          onSkip={() => {
+            setShowOnboarding(false);
+            try {
+              localStorage.setItem(`apexpaper_onboarded_${user.id}`, "1");
+            } catch {}
+            api.trackBetaEvent("onboarding_skipped");
+          }}
+          onNavigateTarget={(target) => {
+            if (target === "markets") {
+              setMobileTab("markets");
+              setNav("terminal");
+            } else if (target === "trade") {
+              setMobileTab("trade");
+              setNav("terminal");
+            } else if (target === "apexpilot") {
+              setMobileTab("apexpilot");
+              setNav("apexpilot");
+            } else if (target === "analytics") {
+              setMobileTab("analytics");
+              setNav("analytics");
+            }
+          }}
+        />
+      )}
+
+      {showFeedback && (
+        <FeedbackModal
+          currentPage={`${nav}/${mobileTab}`}
+          lastErrorContext={lastErrorCtx}
+          onClose={() => setShowFeedback(false)}
+        />
       )}
 
       {toast && (

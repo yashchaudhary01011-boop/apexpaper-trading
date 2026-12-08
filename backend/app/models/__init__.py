@@ -12,6 +12,13 @@ from app.models.apexpilot import (
     BotSignal,
     BotNotification,
 )
+from app.models.beta import (
+    ProductEvent,
+    BetaFeedback,
+    ReliabilityEvent,
+    BetaAccessConfig,
+    BetaInvite,
+)
 
 __all__ = [
     "User",
@@ -27,4 +34,9 @@ __all__ = [
     "TradingBot",
     "BotSignal",
     "BotNotification",
+    "ProductEvent",
+    "BetaFeedback",
+    "ReliabilityEvent",
+    "BetaAccessConfig",
+    "BetaInvite",
 ]

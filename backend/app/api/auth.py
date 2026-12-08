@@ -1,20 +1,52 @@
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.core.database import get_db
+from app.core.monitoring import get_or_create_beta_access, record_product_event
 from app.core.rate_limit import rate_limit_auth
 from app.core.security import create_access_token, hash_password, verify_password
 from app.models.account import TradingAccount
+from app.models.beta import BetaInvite
 from app.models.user import User
 from app.schemas.auth import TokenResponse, UserLogin, UserRegister, UserResponse
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
+async def _track_return_milestones(db: AsyncSession, user: User) -> None:
+    now = datetime.now(timezone.utc)
+    created = user.created_at.replace(tzinfo=timezone.utc) if user.created_at.tzinfo is None else user.created_at
+    days = (now - created).total_seconds() / 86400.0
+    if days >= 1.0:
+        await record_product_event(db, user.id, "user_returned_1d", dedup_once=True)
+    if days >= 7.0:
+        await record_product_event(db, user.id, "user_returned_7d", dedup_once=True)
+    if days >= 14.0:
+        await record_product_event(db, user.id, "user_returned_14d", dedup_once=True)
+
+
 @router.post("/register", response_model=TokenResponse, dependencies=[Depends(rate_limit_auth)])
 async def register(payload: UserRegister, db: AsyncSession = Depends(get_db)):
+    beta_cfg = await get_or_create_beta_access(db)
+    total_users = (await db.execute(select(func.count(User.id)))).scalar_one() or 0
+    if total_users >= beta_cfg.max_beta_users:
+        raise HTTPException(status_code=403, detail="Closed beta capacity reached. Contact support for access.")
+
+    invite_obj = None
+    if beta_cfg.invite_only_enabled:
+        code = (payload.invite_code or "").strip().upper()
+        if not code:
+            raise HTTPException(status_code=403, detail="Closed beta is invite-only. Please provide an invite code.")
+        inv_res = await db.execute(select(BetaInvite).where(BetaInvite.code == code, BetaInvite.is_active == True))
+        invite_obj = inv_res.scalar_one_or_none()
+        if not invite_obj or invite_obj.uses_count >= invite_obj.max_uses:
+            raise HTTPException(status_code=403, detail="Invalid or exhausted beta invite code.")
+        if invite_obj.email and invite_obj.email.lower() != payload.email.lower():
+            raise HTTPException(status_code=403, detail="Invite code is reserved for a different email address.")
+
     dup = await db.execute(
         select(User).where(or_(User.email == payload.email, User.username == payload.username))
     )
@@ -30,6 +62,9 @@ async def register(payload: UserRegister, db: AsyncSession = Depends(get_db)):
     db.add(user)
     await db.flush()
 
+    if invite_obj:
+        invite_obj.uses_count += 1
+
     default_acc = TradingAccount(
         user_id=user.id,
         name="Main Crypto Paper",
@@ -39,6 +74,7 @@ async def register(payload: UserRegister, db: AsyncSession = Depends(get_db)):
         daily_start_equity=100000.0,
     )
     db.add(default_acc)
+    await record_product_event(db, user.id, "signup_completed", dedup_once=True)
     await db.commit()
     await db.refresh(user)
 
@@ -57,6 +93,10 @@ async def login(payload: UserLogin, db: AsyncSession = Depends(get_db)):
     if not user or not verify_password(payload.password, user.hashed_password):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
+    await record_product_event(db, user.id, "login_completed")
+    await _track_return_milestones(db, user)
+    await db.commit()
+
     token = create_access_token(user.id)
     return TokenResponse(access_token=token, user=UserResponse.model_validate(user))
 
@@ -66,7 +106,9 @@ async def demo_login(db: AsyncSession = Depends(get_db)):
     """Convenience endpoint for one-click Demo Trader login."""
     res = await db.execute(select(User).where(User.username == "demo_trader"))
     user = res.scalar_one_or_none()
+    created_demo = False
     if not user:
+        created_demo = True
         user = User(
             email="demo@apexpaper.local",
             username="demo_trader",
@@ -87,6 +129,11 @@ async def demo_login(db: AsyncSession = Depends(get_db)):
         )
         await db.commit()
         await db.refresh(user)
+
+    if created_demo:
+        await record_product_event(db, user.id, "demo_account_created", dedup_once=True)
+    await record_product_event(db, user.id, "login_completed")
+    await db.commit()
 
     token = create_access_token(user.id)
     return TokenResponse(access_token=token, user=UserResponse.model_validate(user))

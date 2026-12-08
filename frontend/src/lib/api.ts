@@ -48,10 +48,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ username_or_email, password }),
     }),
-  register: (email: string, username: string, password: string) =>
+  register: (email: string, username: string, password: string, invite_code?: string) =>
     request<{ access_token: string; user: any }>("/api/auth/register", {
       method: "POST",
-      body: JSON.stringify({ email, username, password }),
+      body: JSON.stringify({ email, username, password, invite_code: invite_code || undefined }),
     }),
   me: () => request<any>("/api/auth/me"),
   deleteUser: () => request<any>("/api/auth/me", { method: "DELETE" }),
@@ -147,4 +147,29 @@ export const api = {
     request<any>("/api/apexpilot/notifications/read-all", { method: "POST" }),
   getApexPilotDashboard: (accountId?: string) =>
     request<any>(`/api/apexpilot/dashboard${accountId ? `?account_id=${accountId}` : ""}`),
+
+  // Closed Beta: Analytics, Feedback, Access & Admin
+  getBetaAccessStatus: () =>
+    request<{ invite_only_enabled: boolean; max_beta_users: number; spots_remaining: number }>("/api/beta/access/status"),
+  trackBetaEvent: (event_name: string, properties?: Record<string, any>) =>
+    request<any>("/api/beta/events", {
+      method: "POST",
+      body: JSON.stringify({ event_name, properties }),
+    }).catch(() => {}),
+  submitBetaFeedback: (body: {
+    category: "bug" | "feature" | "feedback" | "support";
+    rating?: number;
+    message: string;
+    page?: string;
+    device?: string;
+    error_context?: string;
+  }) => request<any>("/api/beta/feedback", { method: "POST", body: JSON.stringify(body) }),
+  getBetaAdminDashboard: () => request<any>("/api/beta/admin/dashboard"),
+  getBetaAdminAccess: () => request<any>("/api/beta/admin/access"),
+  updateBetaAdminAccess: (body: { invite_only_enabled?: boolean; max_beta_users?: number }) =>
+    request<any>("/api/beta/admin/access", { method: "PATCH", body: JSON.stringify(body) }),
+  createBetaInvite: (body: { code?: string; email?: string; max_uses?: number }) =>
+    request<any>("/api/beta/admin/invites", { method: "POST", body: JSON.stringify(body) }),
+  revokeBetaInvite: (inviteId: string) =>
+    request<any>(`/api/beta/admin/invites/${inviteId}`, { method: "DELETE" }),
 };

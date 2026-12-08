@@ -133,6 +133,8 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
         msg: `Strategy '${res.strategy.name}' (DNA ${res.strategy.dna_hash}) saved & Bot '${res.bot?.name}' created!`,
       });
       setBtStrategyId(res.strategy.id);
+      api.trackBetaEvent("first_strategy_created", { name: res.strategy.name });
+      if (res.bot) api.trackBetaEvent("first_bot_created", { name: res.bot.name });
       await loadAll();
       setTab("bots");
     } catch (e: any) {
@@ -158,6 +160,8 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
         symbols: ["BTC-USD", "ETH-USD"],
       });
       setBtStrategyId(res.strategy.id);
+      api.trackBetaEvent("first_strategy_created", { name: res.strategy.name });
+      if (res.bot) api.trackBetaEvent("first_bot_created", { name: res.bot.name });
       const tf = pb.config?.timeframe || "15m";
       setBtTimeframe(tf);
       if (goBacktest) {
@@ -220,6 +224,9 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
     setBanner(null);
     try {
       await api.botAction(botId, action);
+      if (action === "enable" || action === "resume") {
+        api.trackBetaEvent("first_bot_activated", { bot_id: botId });
+      }
       await loadAll();
     } catch (e: any) {
       setBanner({ type: "err", msg: e.message || `Action ${action} failed` });
@@ -271,6 +278,7 @@ export default function ApexPilotView({ activeAccount, onSelectSymbolAndOpenChar
         lookback_days: Number(btLookback) || 365,
       });
       setBtResult(res);
+      api.trackBetaEvent("first_backtest_completed", { timeframe: btTimeframe });
     } catch (e: any) {
       setBanner({ type: "err", msg: e.message || "Backtest failed" });
     } finally {

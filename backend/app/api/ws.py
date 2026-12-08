@@ -3,6 +3,7 @@ from dataclasses import asdict
 from typing import Optional
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 
+from app.core.monitoring import record_reliability_event
 from app.core.security import decode_access_token
 from app.market_data.manager import market_data_manager
 from app.services.ws_broadcaster import ws_broadcaster
@@ -46,5 +47,6 @@ async def websocket_stream(ws: WebSocket, token: Optional[str] = Query(default=N
                 )
     except WebSocketDisconnect:
         await ws_broadcaster.disconnect(ws)
-    except Exception:
+    except Exception as exc:
+        await record_reliability_event("ws_disconnect", "warning", "/ws/stream", str(exc))
         await ws_broadcaster.disconnect(ws)

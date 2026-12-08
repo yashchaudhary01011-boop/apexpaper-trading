@@ -1,12 +1,14 @@
 import logging
+import time
 from contextlib import asynccontextmanager
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api import accounts, analytics, apexpilot, auth, config, market, orders, positions, trades, ws
+from app.api import accounts, analytics, apexpilot, auth, beta, config, market, orders, positions, trades, ws
 from app.apexpilot.bot_runner import bot_runner
 from app.core.config import get_settings
 from app.core.database import AsyncSessionLocal, init_db
+from app.core.monitoring import record_reliability_event
 from app.engine.execution import execution_engine, get_or_create_sim_config
 from app.market_data.manager import market_data_manager
 
@@ -55,7 +57,39 @@ app.include_router(analytics.router)
 app.include_router(market.router)
 app.include_router(config.router)
 app.include_router(apexpilot.router)
+app.include_router(beta.router)
 app.include_router(ws.router)
+
+
+@app.middleware("http")
+async def reliability_monitoring_middleware(request: Request, call_next):
+    started = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+        await record_reliability_event(
+            "api_failure", "critical", str(request.url.path), str(exc), latency_ms=elapsed_ms
+        )
+        raise
+    elapsed_ms = round((time.perf_counter() - started) * 1000.0, 2)
+    if response.status_code >= 500:
+        await record_reliability_event(
+            "api_failure",
+            "critical",
+            str(request.url.path),
+            f"HTTP {response.status_code}",
+            latency_ms=elapsed_ms,
+        )
+    elif elapsed_ms > 3000.0 and not str(request.url.path).startswith("/api/apexpilot/backtest"):
+        await record_reliability_event(
+            "slow_response",
+            "warning",
+            str(request.url.path),
+            f"Slow response {elapsed_ms}ms",
+            latency_ms=elapsed_ms,
+        )
+    return response
 
 
 @app.get("/health")
