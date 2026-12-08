@@ -8,12 +8,17 @@ import {
   BookOpen,
   Bot,
   CandlestickChart as ChartIcon,
+  Layers,
+  ListFilter,
   LogOut,
+  Menu,
   Settings,
   Wallet,
   Wifi,
   WifiOff,
   AlertTriangle,
+  X,
+  ChevronRight,
 } from "lucide-react";
 import { api, getToken, setToken, WS_URL } from "@/lib/api";
 import {
@@ -39,12 +44,17 @@ import SettingsView from "@/components/SettingsView";
 import ApexPilotView from "@/components/ApexPilotView";
 
 type NavTab = "terminal" | "apexpilot" | "portfolio" | "analytics" | "journal" | "settings";
+type MobileTab = "markets" | "trade" | "positions" | "apexpilot" | "portfolio" | "analytics" | "journal" | "settings";
 
 export default function TradingApp() {
   const [user, setUser] = useState<User | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
 
   const [nav, setNav] = useState<NavTab>("terminal");
+  const [mobileTab, setMobileTab] = useState<MobileTab>("trade");
+  const [orderSheetOpen, setOrderSheetOpen] = useState(false);
+  const [orderSheetSide, setOrderSheetSide] = useState<"BUY" | "SELL">("BUY");
+  const [showMobileMenu, setShowMobileMenu] = useState(false);
   const [instruments, setInstruments] = useState<Instrument[]>([]);
   const [selectedSymbol, setSelectedSymbol] = useState<string>("BTC-USD");
   const [ticks, setTicks] = useState<Record<string, MarketTick>>({});
@@ -310,20 +320,24 @@ export default function TradingApp() {
     ? new Date(health.last_tick_ms).toLocaleTimeString()
     : "—";
 
+  const activeTick = selectedInstrument ? ticks[selectedSymbol] || selectedInstrument.tick : null;
+
   return (
-    <div className="min-h-screen lg:h-screen flex flex-col bg-terminal-bg text-terminal-text lg:overflow-hidden">
+    <div className="h-[100dvh] flex flex-col bg-terminal-bg text-terminal-text overflow-hidden">
       {/* Top Status & Navigation Bar */}
-      <header className="h-12 shrink-0 bg-terminal-panel border-b border-terminal-border px-3 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-4">
-          <div className="flex items-center gap-2">
-            <Activity className="w-5 h-5 text-terminal-accent" />
+      <header className="h-12 pt-safe shrink-0 bg-terminal-panel/95 backdrop-blur-md border-b border-terminal-border px-3 flex items-center justify-between gap-2 z-30">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="w-7 h-7 rounded-lg bg-terminal-accent/15 border border-terminal-accent/30 flex items-center justify-center">
+              <Activity className="w-4 h-4 text-terminal-accent" />
+            </div>
             <span className="font-bold text-sm text-white tracking-tight">ApexPaper</span>
-            <span className="hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-400 font-semibold">
-              SIMULATOR
+            <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-400 font-semibold">
+              SIM
             </span>
           </div>
 
-          <nav className="flex items-center gap-1">
+          <nav className="hidden lg:flex items-center gap-1">
             {(
               [
                 { id: "terminal", label: "Terminal", icon: ChartIcon },
@@ -346,7 +360,7 @@ export default function TradingApp() {
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
-                  <span className="hidden md:inline">{item.label}</span>
+                  <span>{item.label}</span>
                 </button>
               );
             })}
@@ -354,7 +368,25 @@ export default function TradingApp() {
         </div>
 
         {/* Account & Feed Status */}
-        <div className="flex items-center gap-3 text-xs">
+        <div className="flex items-center gap-2 lg:gap-3 text-xs">
+          {liveAccount && (
+            <button
+              type="button"
+              onClick={() => setMobileTab("portfolio")}
+              className="flex lg:hidden items-center gap-2 bg-terminal-bg px-2.5 py-1 rounded-full border border-terminal-border font-mono text-[11px]"
+            >
+              <span className="font-bold text-white">
+                ${liveEquity.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+              </span>
+              <span
+                className={`font-semibold ${
+                  liveAccount.unrealized_pnl >= 0 ? "text-terminal-bull" : "text-terminal-bear"
+                }`}
+              >
+                {liveAccount.unrealized_pnl >= 0 ? "+" : ""}${liveAccount.unrealized_pnl.toFixed(0)}
+              </span>
+            </button>
+          )}
           {liveAccount && (
             <div className="hidden lg:flex items-center gap-4 bg-terminal-bg px-3 py-1 rounded-md border border-terminal-border font-mono">
               <div>
@@ -446,42 +478,275 @@ export default function TradingApp() {
               setToken(null);
               setUser(null);
             }}
-            className="p-1.5 rounded-md bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-white"
+            className="hidden lg:flex p-1.5 rounded-md bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-white"
             title={`Sign out (${user.username})`}
           >
             <LogOut className="w-3.5 h-3.5" />
           </button>
+
+          <button
+            onClick={() => setShowMobileMenu(true)}
+            className="lg:hidden p-1.5 rounded-md bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-white"
+            title="Menu"
+          >
+            <Menu className="w-4 h-4" />
+          </button>
         </div>
       </header>
 
-      {/* Mobile / Tablet Live Account Strip */}
-      {liveAccount && (
-        <div className="lg:hidden flex items-center justify-between gap-3 px-3 py-1.5 bg-terminal-panel/80 border-b border-terminal-border text-[11px] font-mono">
-          <div>
-            <span className="text-terminal-muted mr-1">Equity:</span>
-            <b className="text-white">${liveEquity.toLocaleString(undefined, { maximumFractionDigits: 2 })}</b>
+      {/* ==================== MOBILE NATIVE APP SHELL (< lg) ==================== */}
+      <main className="lg:hidden flex-1 flex flex-col overflow-hidden pb-16">
+        {mobileTab === "markets" && (
+          <div className="flex-1 p-2 overflow-hidden">
+            <Watchlist
+              instruments={instruments}
+              ticks={ticks}
+              selectedSymbol={selectedSymbol}
+              onSelect={(sym) => {
+                setSelectedSymbol(sym);
+                setMobileTab("trade");
+              }}
+            />
           </div>
-          <div>
-            <span className="text-terminal-muted mr-1">uPnL:</span>
-            <b className={liveAccount.unrealized_pnl >= 0 ? "text-terminal-bull" : "text-terminal-bear"}>
-              {liveAccount.unrealized_pnl >= 0 ? "+" : ""}${liveAccount.unrealized_pnl.toFixed(2)}
-            </b>
-          </div>
-          <div>
-            <span className="text-terminal-muted mr-1">BP:</span>
-            <span className="text-terminal-accent">
-              ${liveAccount.buying_power.toLocaleString(undefined, { maximumFractionDigits: 0 })}
-            </span>
-          </div>
-        </div>
-      )}
+        )}
 
-      {/* Main Content */}
-      <main className="flex-1 lg:overflow-hidden">
+        {mobileTab === "trade" && selectedInstrument && activeAccount && (
+          <div className="flex-1 flex flex-col overflow-hidden">
+            {/* Compact Symbol Switcher Header */}
+            <div className="px-3 py-2 bg-terminal-panel/90 border-b border-terminal-border flex items-center justify-between gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setMobileTab("markets")}
+                className="flex items-center gap-2 min-w-0 text-left"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-bold text-sm text-white truncate">
+                      {selectedInstrument.symbol}
+                    </span>
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-terminal-bg border border-terminal-border text-terminal-muted">
+                      {selectedInstrument.exchange}
+                    </span>
+                    {activeTick && (
+                      <span
+                        className={`text-[9px] px-1.5 py-0.5 rounded font-semibold ${
+                          activeTick.feed_status === "LIVE"
+                            ? "bg-emerald-500/15 text-emerald-400"
+                            : activeTick.feed_status === "DERIVED"
+                            ? "bg-amber-500/15 text-amber-400"
+                            : "bg-sky-500/15 text-sky-400"
+                        }`}
+                      >
+                        {activeTick.feed_status}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-terminal-accent flex items-center gap-0.5">
+                    <span>Tap to switch market</span>
+                    <ChevronRight className="w-3 h-3" />
+                  </div>
+                </div>
+              </button>
+
+              {activeTick && (
+                <div className="text-right shrink-0">
+                  <div className="font-mono font-bold text-sm text-white">
+                    {selectedInstrument.quote_asset === "INR"
+                      ? "₹"
+                      : selectedInstrument.quote_asset === "JPY"
+                      ? "¥"
+                      : "$"}
+                    {activeTick.price.toLocaleString(undefined, {
+                      minimumFractionDigits: selectedInstrument.price_precision,
+                      maximumFractionDigits: selectedInstrument.price_precision,
+                    })}
+                  </div>
+                  <div
+                    className={`text-[10px] font-mono font-semibold ${
+                      activeTick.change_24h_pct >= 0 ? "text-terminal-bull" : "text-terminal-bear"
+                    }`}
+                  >
+                    {activeTick.change_24h_pct >= 0 ? "+" : ""}
+                    {activeTick.change_24h_pct.toFixed(2)}%
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Full-height Chart */}
+            <div className="flex-1 min-h-0 p-1.5 overflow-hidden">
+              <CandlestickChart
+                instrument={selectedInstrument}
+                latestTick={activeTick}
+                activePosition={activePositionForChart}
+                pendingOrders={orders.filter(
+                  (o) =>
+                    o.symbol === selectedSymbol &&
+                    (o.status === "PENDING" || o.status === "PARTIALLY_FILLED")
+                )}
+                botSignals={botSignals}
+              />
+            </div>
+
+            {/* Sticky Native Buy / Sell Action Bar */}
+            <div className="shrink-0 px-3 py-2.5 bg-terminal-panel/95 backdrop-blur-md border-t border-terminal-border flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderSheetSide("BUY");
+                  setOrderSheetOpen(true);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 active:scale-[0.98] text-white font-bold text-xs shadow-lg shadow-emerald-950/50 transition flex flex-col items-center"
+              >
+                <span>BUY / LONG</span>
+                {activeTick && (
+                  <span className="text-[10px] font-mono opacity-85">
+                    {activeTick.ask.toFixed(selectedInstrument.price_precision)}
+                  </span>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setOrderSheetSide("SELL");
+                  setOrderSheetOpen(true);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-red-600 to-rose-500 hover:from-red-500 hover:to-rose-400 active:scale-[0.98] text-white font-bold text-xs shadow-lg shadow-red-950/50 transition flex flex-col items-center"
+              >
+                <span>SELL / SHORT</span>
+                {activeTick && (
+                  <span className="text-[10px] font-mono opacity-85">
+                    {activeTick.bid.toFixed(selectedInstrument.price_precision)}
+                  </span>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {mobileTab === "positions" && activeAccount && (
+          <div className="flex-1 flex flex-col gap-2 p-2 overflow-hidden">
+            {liveAccount && (
+              <div className="grid grid-cols-3 gap-2 bg-terminal-panel border border-terminal-border rounded-xl p-2.5 shrink-0 text-center">
+                <div>
+                  <div className="text-[10px] text-terminal-muted uppercase">Equity</div>
+                  <div className="font-mono font-bold text-xs text-white">
+                    ${liveEquity.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-terminal-muted uppercase">Live uPnL</div>
+                  <div
+                    className={`font-mono font-bold text-xs ${
+                      liveAccount.unrealized_pnl >= 0 ? "text-terminal-bull" : "text-terminal-bear"
+                    }`}
+                  >
+                    {liveAccount.unrealized_pnl >= 0 ? "+" : ""}$
+                    {liveAccount.unrealized_pnl.toFixed(2)}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] text-terminal-muted uppercase">Buying Power</div>
+                  <div className="font-mono font-bold text-xs text-terminal-accent">
+                    ${liveAccount.buying_power.toLocaleString(undefined, { maximumFractionDigits: 0 })}
+                  </div>
+                </div>
+              </div>
+            )}
+            <div className="flex-1 min-h-0 overflow-hidden">
+              <PositionsOrdersPanel
+                positions={livePositions}
+                orders={orders}
+                trades={trades}
+                instruments={instruments}
+                onRefresh={() => refreshAccountData(activeAccount.id)}
+                onSelectSymbol={(sym) => {
+                  setSelectedSymbol(sym);
+                  setMobileTab("trade");
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        {mobileTab === "apexpilot" && activeAccount && (
+          <div className="flex-1 overflow-y-auto">
+            <ApexPilotView
+              activeAccount={liveAccount || activeAccount}
+              onSelectSymbolAndOpenChart={(sym) => {
+                setSelectedSymbol(sym);
+                setMobileTab("trade");
+              }}
+            />
+          </div>
+        )}
+
+        {(mobileTab === "portfolio" ||
+          mobileTab === "analytics" ||
+          mobileTab === "journal" ||
+          mobileTab === "settings") &&
+          activeAccount && (
+            <div className="flex-1 flex flex-col overflow-hidden">
+              {/* Mobile Account Sub-Nav Pills */}
+              <div className="px-2 py-2 bg-terminal-panel/80 border-b border-terminal-border flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
+                {(
+                  [
+                    { id: "portfolio", label: "Portfolio" },
+                    { id: "analytics", label: "Analytics" },
+                    { id: "journal", label: "Journal" },
+                    { id: "settings", label: "Settings" },
+                  ] as const
+                ).map((sub) => (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => setMobileTab(sub.id)}
+                    className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition ${
+                      mobileTab === sub.id
+                        ? "bg-terminal-accent text-white"
+                        : "bg-terminal-bg text-terminal-muted border border-terminal-border"
+                    }`}
+                  >
+                    {sub.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex-1 overflow-y-auto">
+                {mobileTab === "portfolio" && (
+                  <PortfolioView
+                    accounts={accounts}
+                    activeAccount={liveAccount || activeAccount}
+                    onSelectAccount={(acc) => setActiveAccountId(acc.id)}
+                    onRefreshAccounts={() => refreshAccountData(activeAccount.id)}
+                  />
+                )}
+                {mobileTab === "analytics" && <AnalyticsView accountId={activeAccount.id} />}
+                {mobileTab === "journal" && (
+                  <JournalView
+                    trades={trades}
+                    onRefresh={() => refreshAccountData(activeAccount.id)}
+                  />
+                )}
+                {mobileTab === "settings" && simConfig && (
+                  <SettingsView
+                    config={simConfig}
+                    health={health}
+                    onUpdated={(cfg) => setSimConfig(cfg)}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+      </main>
+
+      {/* ==================== DESKTOP PRO TERMINAL (lg+) ==================== */}
+      <main className="hidden lg:block flex-1 overflow-hidden">
         {nav === "terminal" && selectedInstrument && activeAccount && (
-          <div className="lg:h-full grid grid-cols-1 lg:grid-cols-12 gap-2 p-2">
+          <div className="h-full grid grid-cols-12 gap-2 p-2">
             {/* Left Watchlist */}
-            <div className="lg:col-span-2 h-64 lg:h-full overflow-hidden">
+            <div className="col-span-2 h-full overflow-hidden">
               <Watchlist
                 instruments={instruments}
                 ticks={ticks}
@@ -491,11 +756,11 @@ export default function TradingApp() {
             </div>
 
             {/* Center Chart + Positions/Orders */}
-            <div className="lg:col-span-7 flex flex-col gap-2 h-full overflow-hidden">
+            <div className="col-span-7 flex flex-col gap-2 h-full overflow-hidden">
               <div className="flex-[3] min-h-[340px] overflow-hidden">
                 <CandlestickChart
                   instrument={selectedInstrument}
-                  latestTick={ticks[selectedSymbol] || selectedInstrument.tick}
+                  latestTick={activeTick}
                   activePosition={activePositionForChart}
                   pendingOrders={orders.filter(
                     (o) =>
@@ -518,11 +783,11 @@ export default function TradingApp() {
             </div>
 
             {/* Right Order Ticket */}
-            <div className="lg:col-span-3 h-full overflow-hidden">
+            <div className="col-span-3 h-full overflow-hidden">
               <OrderPanel
                 account={liveAccount || activeAccount}
                 instrument={selectedInstrument}
-                latestTick={ticks[selectedSymbol] || selectedInstrument.tick}
+                latestTick={activeTick}
                 fxToUsd={fxRateToUsd(selectedSymbol)}
                 simConfig={simConfig}
                 onOrderPlaced={() => refreshAccountData(activeAccount.id)}
@@ -565,8 +830,169 @@ export default function TradingApp() {
         )}
       </main>
 
+      {/* ==================== MOBILE NATIVE BOTTOM NAVIGATION ==================== */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#0d121b]/95 backdrop-blur-xl border-t border-terminal-border px-1 pt-1.5 pb-safe flex items-center justify-around">
+        {(
+          [
+            { id: "markets", label: "Markets", icon: ListFilter },
+            { id: "trade", label: "Trade", icon: ChartIcon },
+            {
+              id: "positions",
+              label: "Positions",
+              icon: Layers,
+              badge: livePositions.length > 0 ? livePositions.length : undefined,
+            },
+            { id: "apexpilot", label: "AI Bots", icon: Bot },
+            { id: "portfolio", label: "Account", icon: Wallet },
+          ] as { id: MobileTab; label: string; icon: any; badge?: number }[]
+        ).map((tab) => {
+          const Icon = tab.icon;
+          const isActive =
+            mobileTab === tab.id ||
+            (tab.id === "portfolio" &&
+              (mobileTab === "analytics" || mobileTab === "journal" || mobileTab === "settings"));
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setMobileTab(tab.id)}
+              className={`relative flex flex-col items-center justify-center gap-0.5 px-3 py-1 rounded-xl transition ${
+                isActive ? "text-terminal-accent" : "text-terminal-muted hover:text-white"
+              }`}
+            >
+              <div
+                className={`p-1 rounded-lg transition ${
+                  isActive ? "bg-terminal-accent/15" : ""
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+              </div>
+              <span className="text-[10px] font-semibold">{tab.label}</span>
+              {tab.badge !== undefined && (
+                <span className="absolute top-0.5 right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-terminal-accent text-white text-[9px] font-bold flex items-center justify-center">
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* ==================== MOBILE ORDER BOTTOM SHEET ==================== */}
+      {orderSheetOpen && selectedInstrument && activeAccount && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end"
+          onClick={() => setOrderSheetOpen(false)}
+        >
+          <div
+            className="w-full max-h-[88dvh] bg-terminal-panel border-t border-terminal-border rounded-t-2xl flex flex-col overflow-hidden pb-safe"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="pt-2 pb-1 flex justify-center shrink-0">
+              <div className="w-10 h-1 rounded-full bg-terminal-border" />
+            </div>
+            <div className="px-4 py-2 border-b border-terminal-border flex items-center justify-between shrink-0">
+              <div>
+                <div className="font-bold text-sm text-white">
+                  Place Order · {selectedInstrument.symbol}
+                </div>
+                <div className="text-[11px] text-terminal-muted">{selectedInstrument.name}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrderSheetOpen(false)}
+                className="p-1.5 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-muted hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-2">
+              <OrderPanel
+                account={liveAccount || activeAccount}
+                instrument={selectedInstrument}
+                latestTick={activeTick}
+                fxToUsd={fxRateToUsd(selectedSymbol)}
+                simConfig={simConfig}
+                initialSide={orderSheetSide}
+                onOrderPlaced={() => {
+                  refreshAccountData(activeAccount.id);
+                  setOrderSheetOpen(false);
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================== MOBILE MORE MENU SHEET ==================== */}
+      {showMobileMenu && (
+        <div
+          className="lg:hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-end"
+          onClick={() => setShowMobileMenu(false)}
+        >
+          <div
+            className="w-full bg-terminal-panel border-t border-terminal-border rounded-t-2xl p-4 space-y-3 pb-safe"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-terminal-border">
+              <div>
+                <div className="font-bold text-sm text-white">{user.username}</div>
+                <div className="text-[11px] text-terminal-muted">{user.email}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMobileMenu(false)}
+                className="p-1.5 rounded-lg bg-terminal-bg border border-terminal-border text-terminal-muted"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {(
+                [
+                  { id: "analytics", label: "Analytics", icon: BarChart3 },
+                  { id: "journal", label: "Trade Journal", icon: BookOpen },
+                  { id: "settings", label: "Sim Settings", icon: Settings },
+                  { id: "portfolio", label: "Accounts", icon: Wallet },
+                ] as const
+              ).map((item) => {
+                const Icon = item.icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setMobileTab(item.id);
+                      setShowMobileMenu(false);
+                    }}
+                    className="flex items-center gap-2.5 p-3 rounded-xl bg-terminal-bg border border-terminal-border text-xs font-semibold text-white hover:border-terminal-accent"
+                  >
+                    <Icon className="w-4 h-4 text-terminal-accent" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowMobileMenu(false);
+                setToken(null);
+                setUser(null);
+              }}
+              className="w-full py-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-bold flex items-center justify-center gap-2"
+            >
+              <LogOut className="w-4 h-4" />
+              <span>Sign Out</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {toast && (
-        <div className="fixed bottom-4 right-4 z-50 max-w-sm bg-terminal-panel border border-terminal-accent rounded-lg shadow-2xl p-3 text-xs">
+        <div className="fixed bottom-20 lg:bottom-4 right-4 z-50 max-w-sm bg-terminal-panel border border-terminal-accent rounded-lg shadow-2xl p-3 text-xs">
           <div className="font-bold text-white">{toast.title}</div>
           <div className="text-terminal-muted mt-0.5">{toast.message}</div>
         </div>

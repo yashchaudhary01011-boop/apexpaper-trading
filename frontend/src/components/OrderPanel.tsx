@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Calculator, ShieldAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { Instrument, MarketTick, SimulatorConfig, TradingAccount } from "@/types/trading";
@@ -12,6 +12,7 @@ interface Props {
   fxToUsd?: number;
   simConfig: SimulatorConfig | null;
   onOrderPlaced: () => void;
+  initialSide?: "BUY" | "SELL";
 }
 
 export default function OrderPanel({
@@ -21,8 +22,13 @@ export default function OrderPanel({
   fxToUsd = 1,
   simConfig,
   onOrderPlaced,
+  initialSide,
 }: Props) {
-  const [side, setSide] = useState<"BUY" | "SELL">("BUY");
+  const [side, setSide] = useState<"BUY" | "SELL">(initialSide || "BUY");
+
+  useEffect(() => {
+    if (initialSide) setSide(initialSide);
+  }, [initialSide]);
   const [orderType, setOrderType] = useState<"MARKET" | "LIMIT" | "STOP" | "STOP_LIMIT">("MARKET");
   const [qtyMode, setQtyMode] = useState<"units" | "notional">("units");
   const [quantity, setQuantity] = useState<string>("0.1");
