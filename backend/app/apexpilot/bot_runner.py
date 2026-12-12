@@ -195,7 +195,10 @@ class ApexPilotBotRunner:
                 res = await db.execute(select(TradingBot).where(TradingBot.status == "ACTIVE"))
                 bots = list(res.scalars().all())
                 for bot in bots:
-                    await self.evaluate_bot(db, bot)
+                    try:
+                        await self.evaluate_bot(db, bot)
+                    except Exception as exc:
+                        logger.exception("Error evaluating bot %s: %s", bot.id, exc)
                 await db.commit()
 
     async def evaluate_bot(self, db: AsyncSession, bot: TradingBot, force: bool = False) -> List[BotSignal]:

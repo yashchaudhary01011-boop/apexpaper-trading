@@ -155,8 +155,12 @@ class CreateBotReq(BaseModel):
     enable_immediately: bool = False
 
 
+VALID_BOT_TIMEFRAMES = {"1m", "5m", "15m", "1h", "4h", "1d"}
+
+
 class UpdateBotReq(BaseModel):
-    name: Optional[str] = None
+    name: Optional[str] = Field(default=None, min_length=2, max_length=120)
+    strategy_id: Optional[str] = None
     pairs_mode: Optional[Literal["SPECIFIC", "ALL_COMPATIBLE"]] = None
     symbols: Optional[List[str]] = None
     timeframe: Optional[str] = None
@@ -165,7 +169,10 @@ class UpdateBotReq(BaseModel):
 
 
 class BotActionReq(BaseModel):
-    action: Literal["enable", "pause", "resume", "stop", "duplicate"]
+    action: Literal[
+        "enable", "pause", "resume", "stop", "duplicate", "start",
+        "ENABLE", "PAUSE", "RESUME", "STOP", "DUPLICATE", "START",
+    ]
 
 
 class AssistantReq(BaseModel):
@@ -1069,6 +1076,9 @@ async def create_bot(
         raise HTTPException(status_code=404, detail="Account not found")
 
     cfg = json.loads(strat.config_json)
+    chosen_tf = payload.timeframe or str(cfg.get("timeframe", "15m"))
+    if chosen_tf not in VALID_BOT_TIMEFRAMES:
+        raise HTTPException(status_code=400, detail=f"Unsupported timeframe '{chosen_tf}'. Use one of {sorted(VALID_BOT_TIMEFRAMES)}.")
     bot = TradingBot(
         user_id=user.id,
         account_id=payload.account_id,
@@ -1077,9 +1087,9 @@ async def create_bot(
         name=payload.name,
         status="ACTIVE" if payload.enable_immediately else "PAUSED",
         pairs_mode=payload.pairs_mode,
-        symbols_json=json.dumps(payload.symbols),
+        symbols_json=json.dumps(payload.symbols or ["BTC-USD"]),
         per_pair_overrides_json=json.dumps(payload.per_pair_overrides or {}),
-        timeframe=payload.timeframe or str(cfg.get("timeframe", "15m")),
+        timeframe=chosen_tf,
         risk_config_json=json.dumps({**DEFAULT_RISK_CONFIG, **(payload.risk_config or {})}),
         stats_json=json.dumps({"signals_count": 0, "trades_count": 0, "wins": 0, "net_pnl": 0.0, "daily_trades_today": 0}),
     )
@@ -1100,22 +1110,41 @@ async def update_bot(
     bot = res.scalar_one_or_none()
     if not bot:
         raise HTTPException(status_code=404, detail="Bot not found")
+    reset_bars = False
     if payload.name is not None:
         bot.name = payload.name
+    if payload.strategy_id is not None and payload.strategy_id != bot.strategy_id:
+        s_res = await db.execute(select(Strategy).where(Strategy.id == payload.strategy_id, Strategy.user_id == user.id))
+        new_strat = s_res.scalar_one_or_none()
+        if not new_strat:
+            raise HTTPException(status_code=404, detail="Strategy not found")
+        bot.strategy_id = new_strat.id
+        bot.strategy_version = new_strat.version
+        reset_bars = True
     if payload.pairs_mode is not None:
         bot.pairs_mode = payload.pairs_mode
     if payload.symbols is not None:
+        if not payload.symbols and (payload.pairs_mode or bot.pairs_mode) == "SPECIFIC":
+            raise HTTPException(status_code=400, detail="Select at least one symbol for SPECIFIC pairs mode.")
         bot.symbols_json = json.dumps(payload.symbols)
+        reset_bars = True
     if payload.timeframe is not None:
-        bot.timeframe = payload.timeframe
+        if payload.timeframe not in VALID_BOT_TIMEFRAMES:
+            raise HTTPException(status_code=400, detail=f"Unsupported timeframe '{payload.timeframe}'. Use one of {sorted(VALID_BOT_TIMEFRAMES)}.")
+        if payload.timeframe != bot.timeframe:
+            bot.timeframe = payload.timeframe
+            reset_bars = True
     if payload.risk_config is not None:
         cur = json.loads(bot.risk_config_json)
         bot.risk_config_json = json.dumps({**cur, **payload.risk_config})
     if payload.per_pair_overrides is not None:
         bot.per_pair_overrides_json = json.dumps(payload.per_pair_overrides)
+    if reset_bars:
+        bot.last_evaluated_bar_json = "{}"
     await db.commit()
     await db.refresh(bot)
-    return _serialize_bot(bot)
+    strat_row = (await db.execute(select(Strategy).where(Strategy.id == bot.strategy_id))).scalar_one_or_none()
+    return _serialize_bot(bot, strat_row.name if strat_row else "")
 
 
 @router.post("/bots/{bot_id}/action")
@@ -1130,8 +1159,8 @@ async def bot_action(
     if not bot:
         raise HTTPException(status_code=404, detail="Bot not found")
 
-    act = payload.action
-    if act in ("enable", "resume"):
+    act = payload.action.lower()
+    if act in ("enable", "resume", "start"):
         bot.status = "ACTIVE"
         bot.halt_reason = None
     elif act == "pause":
@@ -1158,11 +1187,13 @@ async def bot_action(
         db.add(clone)
         await db.commit()
         await db.refresh(clone)
-        return _serialize_bot(clone)
+        strat_row = (await db.execute(select(Strategy).where(Strategy.id == clone.strategy_id))).scalar_one_or_none()
+        return _serialize_bot(clone, strat_row.name if strat_row else "")
 
     await db.commit()
     await db.refresh(bot)
-    return _serialize_bot(bot)
+    strat_row = (await db.execute(select(Strategy).where(Strategy.id == bot.strategy_id))).scalar_one_or_none()
+    return _serialize_bot(bot, strat_row.name if strat_row else "")
 
 
 @router.post("/bots/{bot_id}/scan")

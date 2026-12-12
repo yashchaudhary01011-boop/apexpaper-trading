@@ -244,3 +244,110 @@ async def test_async_duplicate_409_cancel_and_restart_recovery():
             row = (await db.execute(select(BacktestRun).where(BacktestRun.id == q_id))).scalar_one()
             assert row.status == "FAILED"
             assert row.error_message == "Interrupted by server restart; please re-run."
+
+
+@pytest.mark.asyncio
+async def test_bot_crud_edit_timeframe_and_actions():
+    from app.models.account import TradingAccount
+    uid = str(uuid.uuid4())
+    acc_id = str(uuid.uuid4())
+    tag = uid[:8]
+    async with AsyncSessionLocal() as db:
+        db.add(
+            User(
+                id=uid,
+                email=f"botfix_{tag}@example.com",
+                username=f"botfix_{tag}",
+                hashed_password=hash_password("StrongPass123!"),
+                is_active=True,
+                is_admin=False,
+                role="USER",
+                beta_status="APPROVED",
+            )
+        )
+        db.add(
+            TradingAccount(
+                id=acc_id,
+                user_id=uid,
+                name="Bot Test Paper",
+                initial_balance=100000.0,
+                balance=100000.0,
+                peak_equity=100000.0,
+                daily_start_equity=100000.0,
+            )
+        )
+        await db.commit()
+    hdr = {"Authorization": f"Bearer {create_access_token(uid)}"}
+
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        s_res = await client.post(
+            "/api/apexpilot/strategies",
+            headers=hdr,
+            json={
+                "name": "Bot Test Strat",
+                "config": {
+                    "timeframe": "15m",
+                    "direction": "LONG",
+                    "buy_conditions": [{"left": "close", "op": ">", "right": 0}],
+                    "sell_conditions": [],
+                    "sl_pct": 1.5,
+                    "tp_pct": 3.0,
+                },
+                "auto_create_bot": False,
+            },
+        )
+        assert s_res.status_code == 200
+        sid = s_res.json()["strategy"]["id"]
+
+        # Create bot with custom 5m timeframe
+        c_res = await client.post(
+            "/api/apexpilot/bots",
+            headers=hdr,
+            json={
+                "name": "Custom 5m Bot",
+                "account_id": acc_id,
+                "strategy_id": sid,
+                "timeframe": "5m",
+                "symbols": ["BTC-USD"],
+                "enable_immediately": False,
+            },
+        )
+        assert c_res.status_code == 200
+        bot_id = c_res.json()["id"]
+        assert c_res.json()["timeframe"] == "5m"
+        assert c_res.json()["status"] == "PAUSED"
+
+        # Test uppercase and lowercase actions (START -> ACTIVE, PAUSE -> PAUSED, STOP -> STOPPED, enable -> ACTIVE)
+        for act, expected_status in [("START", "ACTIVE"), ("PAUSE", "PAUSED"), ("STOP", "STOPPED"), ("enable", "ACTIVE")]:
+            a_res = await client.post(f"/api/apexpilot/bots/{bot_id}/action", headers=hdr, json={"action": act})
+            assert a_res.status_code == 200, a_res.text
+            assert a_res.json()["status"] == expected_status
+
+        # Edit bot timeframe to 1h, rename, and update risk_config
+        u_res = await client.patch(
+            f"/api/apexpilot/bots/{bot_id}",
+            headers=hdr,
+            json={
+                "name": "Edited 1h Bot",
+                "timeframe": "1h",
+                "symbols": ["BTC-USD", "ETH-USD"],
+                "risk_config": {"risk_per_trade_pct": 2.0},
+            },
+        )
+        assert u_res.status_code == 200, u_res.text
+        assert u_res.json()["name"] == "Edited 1h Bot"
+        assert u_res.json()["timeframe"] == "1h"
+        assert u_res.json()["symbols"] == ["BTC-USD", "ETH-USD"]
+        assert u_res.json()["risk_config"]["risk_per_trade_pct"] == 2.0
+
+        # Scan now endpoint works cleanly
+        sc_res = await client.post(f"/api/apexpilot/bots/{bot_id}/scan", headers=hdr)
+        assert sc_res.status_code == 200, sc_res.text
+        assert "signals_created" in sc_res.json()
+
+        # Duplicate & delete
+        dup_res = await client.post(f"/api/apexpilot/bots/{bot_id}/action", headers=hdr, json={"action": "duplicate"})
+        assert dup_res.status_code == 200
+        dup_id = dup_res.json()["id"]
+        assert (await client.delete(f"/api/apexpilot/bots/{dup_id}", headers=hdr)).status_code == 200
