@@ -130,6 +130,20 @@ export const api = {
   updateTradeJournal: (tradeId: string, body: any) =>
     request<any>(`/api/trades/${tradeId}/journal`, { method: "PATCH", body: JSON.stringify(body) }),
   getAnalytics: (accountId: string) => request<any>(`/api/analytics/${accountId}`),
+  getAdvancedAnalytics: (
+    accountId: string,
+    params?: { start_date?: string; end_date?: string; symbol?: string; strategy?: string }
+  ) => {
+    const qs = new URLSearchParams();
+    if (params?.start_date) qs.set("start_date", params.start_date);
+    if (params?.end_date) qs.set("end_date", params.end_date);
+    if (params?.symbol) qs.set("symbol", params.symbol);
+    if (params?.strategy) qs.set("strategy", params.strategy);
+    const qStr = qs.toString();
+    return request<any>(`/api/analytics/${accountId}/advanced${qStr ? `?${qStr}` : ""}`);
+  },
+  downloadAnalyticsCsv: (accountId: string) =>
+    request<string>(`/api/analytics/${accountId}/export-csv`),
 
   // Simulator Config
   getConfig: () => request<any>("/api/config"),
