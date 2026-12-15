@@ -13,6 +13,8 @@ from app.models.apexpilot import (
     BotSignal,
     BotNotification,
     RiskEvent,
+    CopilotMessage,
+    AIRecommendation,
 )
 from app.models.beta import (
     ProductEvent,

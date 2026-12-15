@@ -1813,3 +1813,284 @@ async def resume_risk_account(
     )
     await db.commit()
     return {"status": "active", "account_id": account.id}
+
+
+class CopilotChatReq(BaseModel):
+    question: str = Field(min_length=2, max_length=1200)
+    bot_id: Optional[str] = None
+    account_id: Optional[str] = None
+
+
+class RecommendationRespondReq(BaseModel):
+    action: Literal["ACCEPT", "REJECT"]
+
+
+@router.get("/copilot/history")
+async def get_copilot_history(
+    limit: int = Query(default=40, ge=1, le=100),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.models.apexpilot import CopilotMessage
+
+    rows = list(
+        (
+            await db.execute(
+                select(CopilotMessage)
+                .where(CopilotMessage.user_id == user.id)
+                .order_by(CopilotMessage.created_at.desc())
+                .limit(limit)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "messages": [
+            {
+                "id": m.id,
+                "role": m.role,
+                "text": m.text,
+                "bot_id": m.bot_id,
+                "facts": json.loads(m.facts_json) if m.facts_json else {},
+                "data_sources": json.loads(m.data_sources_json) if m.data_sources_json else [],
+                "created_at": m.created_at.isoformat() if m.created_at else None,
+            }
+            for m in reversed(rows)
+        ]
+    }
+
+
+@router.post("/copilot/chat")
+async def copilot_chat(
+    payload: CopilotChatReq,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.apexpilot.assistant import build_copilot_response
+    from app.engine.risk import compute_portfolio_risk_report
+    from app.models.apexpilot import CopilotMessage, RiskEvent
+    from app.services.analytics import compute_advanced_analytics
+
+    acc_q = select(TradingAccount).where(TradingAccount.user_id == user.id)
+    if payload.account_id:
+        acc_q = acc_q.where(TradingAccount.id == payload.account_id)
+    account = (await db.execute(acc_q)).scalars().first()
+
+    bots = list((await db.execute(select(TradingBot).where(TradingBot.user_id == user.id))).scalars().all())
+    strategies = list((await db.execute(select(Strategy).where(Strategy.user_id == user.id))).scalars().all())
+    backtests = list(
+        (
+            await db.execute(
+                select(BacktestRun).where(BacktestRun.user_id == user.id).order_by(BacktestRun.created_at.desc()).limit(10)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    signals = list(
+        (
+            await db.execute(
+                select(BotSignal).where(BotSignal.user_id == user.id).order_by(BotSignal.created_at.desc()).limit(50)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    trades: List[Trade] = []
+    risk_report: Optional[Dict[str, Any]] = None
+    analytics_data: Optional[Dict[str, Any]] = None
+    if account:
+        trades = list(
+            (await db.execute(select(Trade).where(Trade.account_id == account.id).order_by(Trade.closed_at.desc())))
+            .scalars()
+            .all()
+        )
+        positions = list((await db.execute(select(Position).where(Position.account_id == account.id))).scalars().all())
+        events = list(
+            (
+                await db.execute(
+                    select(RiskEvent).where(RiskEvent.user_id == user.id).order_by(RiskEvent.created_at.desc()).limit(20)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        risk_report = compute_portfolio_risk_report(account, positions, bots, market_data_manager.latest_ticks, events)
+        analytics_data = compute_advanced_analytics(account, trades, bots=bots, backtests=backtests)
+
+    selected_bot = next((b for b in bots if b.id == payload.bot_id), None) if payload.bot_id else None
+    reply = build_copilot_response(
+        question=payload.question,
+        account_risk=risk_report,
+        analytics_data=analytics_data,
+        bots=bots,
+        strategies=strategies,
+        backtests=backtests,
+        signals=signals,
+        trades=trades,
+        selected_bot=selected_bot,
+    )
+
+    db.add(CopilotMessage(user_id=user.id, bot_id=payload.bot_id, role="user", text=payload.question))
+    db.add(
+        CopilotMessage(
+            user_id=user.id,
+            bot_id=payload.bot_id,
+            role="assistant",
+            text=reply["answer"] + (f"\n\n{reply['suggestion']}" if reply.get("suggestion") else ""),
+            facts_json=json.dumps(reply.get("facts") or {}),
+            data_sources_json=json.dumps(reply.get("data_sources") or []),
+        )
+    )
+    await db.commit()
+    return reply
+
+
+@router.get("/copilot/recommendations")
+async def list_copilot_recommendations(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.models.apexpilot import AIRecommendation
+
+    rows = list(
+        (
+            await db.execute(
+                select(AIRecommendation)
+                .where(AIRecommendation.user_id == user.id)
+                .order_by(AIRecommendation.created_at.desc())
+                .limit(20)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "recommendations": [
+            {
+                "id": r.id,
+                "strategy_id": r.strategy_id,
+                "title": r.title,
+                "rationale": r.rationale,
+                "evidence": json.loads(r.evidence_json) if r.evidence_json else {},
+                "suggested_patch": json.loads(r.suggested_patch_json) if r.suggested_patch_json else {},
+                "status": r.status,
+                "created_at": r.created_at.isoformat() if r.created_at else None,
+            }
+            for r in rows
+        ]
+    }
+
+
+@router.post("/copilot/recommendations/generate")
+async def generate_copilot_recommendations(
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.apexpilot.assistant import generate_evidence_recommendations
+    from app.engine.risk import compute_portfolio_risk_report
+    from app.models.apexpilot import AIRecommendation, RiskEvent
+
+    strategies = list((await db.execute(select(Strategy).where(Strategy.user_id == user.id))).scalars().all())
+    backtests = list(
+        (
+            await db.execute(
+                select(BacktestRun).where(BacktestRun.user_id == user.id).order_by(BacktestRun.created_at.desc()).limit(5)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    account = (await db.execute(select(TradingAccount).where(TradingAccount.user_id == user.id))).scalars().first()
+    trades: List[Trade] = []
+    risk_report = None
+    if account:
+        trades = list((await db.execute(select(Trade).where(Trade.account_id == account.id))).scalars().all())
+        positions = list((await db.execute(select(Position).where(Position.account_id == account.id))).scalars().all())
+        bots = list((await db.execute(select(TradingBot).where(TradingBot.user_id == user.id))).scalars().all())
+        events = list((await db.execute(select(RiskEvent).where(RiskEvent.user_id == user.id).limit(10))).scalars().all())
+        risk_report = compute_portfolio_risk_report(account, positions, bots, market_data_manager.latest_ticks, events)
+
+    items = generate_evidence_recommendations(strategies, trades, backtests, risk_report)
+    created = []
+    for it in items:
+        rec = AIRecommendation(
+            user_id=user.id,
+            strategy_id=it.get("strategy_id"),
+            title=it["title"],
+            rationale=it["rationale"],
+            evidence_json=json.dumps(it.get("evidence") or {}),
+            suggested_patch_json=json.dumps(it.get("suggested_patch") or {}),
+            status="PENDING",
+        )
+        db.add(rec)
+        created.append(rec)
+    await db.commit()
+    return {
+        "generated_count": len(created),
+        "recommendations": [
+            {
+                "id": r.id,
+                "strategy_id": r.strategy_id,
+                "title": r.title,
+                "rationale": r.rationale,
+                "evidence": json.loads(r.evidence_json) if r.evidence_json else {},
+                "suggested_patch": json.loads(r.suggested_patch_json) if r.suggested_patch_json else {},
+                "status": r.status,
+            }
+            for r in created
+        ],
+    }
+
+
+@router.post("/copilot/recommendations/{rec_id}/respond")
+async def respond_copilot_recommendation(
+    rec_id: str,
+    payload: RecommendationRespondReq,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.models.apexpilot import AIRecommendation
+
+    rec = (
+        await db.execute(select(AIRecommendation).where(AIRecommendation.id == rec_id, AIRecommendation.user_id == user.id))
+    ).scalar_one_or_none()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Recommendation not found")
+
+    if payload.action == "REJECT":
+        rec.status = "REJECTED"
+        await db.commit()
+        return {"id": rec.id, "status": "REJECTED"}
+
+    rec.status = "ACCEPTED"
+    new_version = None
+    if rec.strategy_id and rec.suggested_patch_json:
+        strat = (
+            await db.execute(select(Strategy).where(Strategy.id == rec.strategy_id, Strategy.user_id == user.id))
+        ).scalar_one_or_none()
+        if strat:
+            patch = json.loads(rec.suggested_patch_json)
+            cfg = json.loads(strat.config_json)
+            cfg.update(patch)
+            strat.version += 1
+            strat.config_json = json.dumps(cfg)
+            strat.approval_status = "DRAFT"  # Must still be validated, backtested & explicitly approved by user
+            db.add(
+                StrategyVersion(
+                    strategy_id=strat.id,
+                    version=strat.version,
+                    dna_hash=compute_strategy_dna(cfg),
+                    config_json=strat.config_json,
+                    dsl_json=strat.dsl_json,
+                    visual_graph_json=strat.visual_graph_json,
+                    approval_status="DRAFT",
+                    change_note=f"AI Copilot recommendation accepted as DRAFT: {rec.title}",
+                )
+            )
+            new_version = strat.version
+
+    await db.commit()
+    return {"id": rec.id, "status": "ACCEPTED", "draft_version_created": new_version}

@@ -199,6 +199,22 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ question }),
     }),
+  getCopilotHistory: () => request<{ messages: any[] }>("/api/apexpilot/copilot/history"),
+  copilotChat: (payload: { question: string; bot_id?: string; account_id?: string }) =>
+    request<any>("/api/apexpilot/copilot/chat", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getCopilotRecommendations: () => request<{ recommendations: any[] }>("/api/apexpilot/copilot/recommendations"),
+  generateCopilotRecommendations: () =>
+    request<{ generated_count: number; recommendations: any[] }>("/api/apexpilot/copilot/recommendations/generate", {
+      method: "POST",
+    }),
+  respondCopilotRecommendation: (recId: string, action: "ACCEPT" | "REJECT") =>
+    request<any>(`/api/apexpilot/copilot/recommendations/${recId}/respond`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    }),
   getBotSignals: (symbol?: string) =>
     request<any[]>(`/api/apexpilot/signals${symbol ? `?symbol=${symbol}` : ""}`),
   getBotNotifications: () => request<any[]>("/api/apexpilot/notifications"),
