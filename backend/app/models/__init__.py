@@ -12,6 +12,7 @@ from app.models.apexpilot import (
     TradingBot,
     BotSignal,
     BotNotification,
+    RiskEvent,
 )
 from app.models.beta import (
     ProductEvent,

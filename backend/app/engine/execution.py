@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import AsyncSessionLocal
 from app.engine.pnl import compute_account_metrics, compute_position_metrics_at
-from app.engine.risk import evaluate_account_risk
+from app.engine.risk import evaluate_account_risk, record_risk_event
 from app.market_data.base import NormalizedTick
 from app.market_data.manager import market_data_manager
 from app.models.account import TradingAccount
@@ -103,6 +103,15 @@ class ExecutionEngine:
         if should_halt:
             account.is_trading_halted = True
             account.halt_reason = halt_reason
+            await record_risk_event(
+                db,
+                user_id=account.user_id,
+                event_type="ACCOUNT_HALT",
+                message=halt_reason or "Account risk limit reached",
+                severity="CRITICAL",
+                account_id=account.id,
+                symbol=symbol,
+            )
             await db.commit()
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=halt_reason)
 

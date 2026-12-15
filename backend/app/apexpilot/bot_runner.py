@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.database import AsyncSessionLocal
 from app.engine.execution import execution_engine
 from app.engine.pnl import compute_account_metrics
+from app.engine.risk import compute_dynamic_position_size, record_risk_event
 from app.market_data.manager import market_data_manager
 from app.models.account import TradingAccount
 from app.models.apexpilot import BotNotification, BotSignal, Strategy, StrategyVersion, TradingBot
@@ -249,6 +250,10 @@ class ApexPilotBotRunner:
         if metrics["drawdown_pct"] >= risk_cfg["max_drawdown_pct"]:
             bot.status = "HALTED"
             bot.halt_reason = f"Bot max drawdown reached ({metrics['drawdown_pct']:.2f}% >= {risk_cfg['max_drawdown_pct']}%)"
+            await record_risk_event(
+                db, bot.user_id, "BOT_DRAWDOWN_HALT", bot.halt_reason,
+                severity="CRITICAL", account_id=account.id, bot_id=bot.id,
+            )
             await emit_notification(
                 db, bot.user_id, "RISK_LIMIT", f"{bot.name} Halted", bot.halt_reason,
                 bot_id=bot.id, dedup_key=f"halt-dd-{bot.id}-{datetime.now(timezone.utc).strftime('%Y%m%d%H')}"
@@ -258,6 +263,10 @@ class ApexPilotBotRunner:
         if metrics["daily_pnl_pct"] <= -abs(risk_cfg["max_daily_loss_pct"]):
             bot.status = "HALTED"
             bot.halt_reason = f"Bot daily loss limit reached ({metrics['daily_pnl_pct']:.2f}%)"
+            await record_risk_event(
+                db, bot.user_id, "BOT_DAILY_LOSS_HALT", bot.halt_reason,
+                severity="CRITICAL", account_id=account.id, bot_id=bot.id,
+            )
             await emit_notification(
                 db, bot.user_id, "RISK_LIMIT", f"{bot.name} Halted", bot.halt_reason,
                 bot_id=bot.id, dedup_key=f"halt-dl-{bot.id}-{datetime.now(timezone.utc).strftime('%Y%m%d')}"
@@ -385,18 +394,22 @@ class ApexPilotBotRunner:
                 created_signals.append(sig_rec)
                 continue
 
-            # Calculate risk-based quantity (normalized to USD) capped by per-bot capital allocation
+            # Calculate dynamic volatility-aware quantity capped by per-bot capital allocation
             inst = market_data_manager.get_instrument(sym)
             fx = market_data_manager.get_fx_rate_to_usd(inst.quote_asset if inst else "USD")
             cap_alloc = float(risk_cfg.get("capital_allocation") or metrics["equity"])
             effective_equity = min(metrics["equity"], max(100.0, cap_alloc))
-            risk_usd = effective_equity * (risk_pct / 100.0)
-            sl_dist_usd = abs(entry_ref - sl_price) * fx
-            if sl_dist_usd <= 0:
-                continue
-            qty = risk_usd / sl_dist_usd
-            max_qty = (min(metrics["buying_power"], effective_equity) * 0.5) / (entry_ref * fx) if entry_ref * fx > 0 else qty
-            qty = round(min(qty, max_qty), inst.qty_precision if inst else 4)
+            sizing = compute_dynamic_position_size(
+                equity=effective_equity,
+                buying_power=min(metrics["buying_power"], effective_equity),
+                risk_pct=risk_pct,
+                entry_price=entry_ref,
+                stop_loss_price=sl_price,
+                fx_rate=fx,
+                atr_value=snap.get("atr"),
+                precision=inst.qty_precision if inst else 4,
+            )
+            qty = sizing["qty"]
             if qty <= 0:
                 continue
 

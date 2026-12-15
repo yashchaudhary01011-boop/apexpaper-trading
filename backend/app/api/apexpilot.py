@@ -1224,7 +1224,7 @@ async def get_bot_activity(
             "symbol": p.symbol,
             "side": p.side,
             "quantity": p.quantity,
-            "entry_price": p.entry_price,
+            "entry_price": p.avg_entry_price,
             "stop_loss": p.stop_loss,
             "take_profit": p.take_profit,
         }
@@ -1380,7 +1380,7 @@ async def get_bot_activity(
             "symbol": p.symbol,
             "side": p.side,
             "quantity": p.quantity,
-            "entry_price": p.entry_price,
+            "entry_price": p.avg_entry_price,
             "stop_loss": p.stop_loss,
             "take_profit": p.take_profit,
         }
@@ -1711,3 +1711,105 @@ async def test_code_lab_strategy(
         "runtime_ms": res.get("runtime_ms", 0.0),
         "last_snapshot": (res.get("snapshots") or {}).get(last_idx, {}),
     }
+
+
+@router.get("/risk/dashboard")
+async def get_risk_dashboard(
+    account_id: Optional[str] = Query(default=None),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.engine.risk import compute_portfolio_risk_report
+    from app.models.apexpilot import RiskEvent
+
+    acc_q = select(TradingAccount).where(TradingAccount.user_id == user.id)
+    if account_id:
+        acc_q = acc_q.where(TradingAccount.id == account_id)
+    account = (await db.execute(acc_q)).scalars().first()
+    if not account:
+        raise HTTPException(status_code=404, detail="Trading account not found")
+
+    positions = list((await db.execute(select(Position).where(Position.account_id == account.id))).scalars().all())
+    bots = list((await db.execute(select(TradingBot).where(TradingBot.user_id == user.id))).scalars().all())
+    events = list(
+        (
+            await db.execute(
+                select(RiskEvent)
+                .where(RiskEvent.user_id == user.id)
+                .order_by(RiskEvent.created_at.desc())
+                .limit(30)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return compute_portfolio_risk_report(account, positions, bots, market_data_manager.latest_ticks, events)
+
+
+@router.post("/risk/kill-switch")
+async def portfolio_kill_switch(
+    account_id: Optional[str] = Query(default=None),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.engine.risk import record_risk_event
+
+    acc_q = select(TradingAccount).where(TradingAccount.user_id == user.id)
+    if account_id:
+        acc_q = acc_q.where(TradingAccount.id == account_id)
+    accounts = list((await db.execute(acc_q)).scalars().all())
+    for a in accounts:
+        a.is_trading_halted = True
+        a.halt_reason = "Portfolio Emergency Kill Switch activated"
+
+    bots = list((await db.execute(select(TradingBot).where(TradingBot.user_id == user.id, TradingBot.status == "ACTIVE"))).scalars().all())
+    for b in bots:
+        b.status = "STOPPED"
+        b.halt_reason = "Portfolio Emergency Kill Switch activated"
+
+    await record_risk_event(
+        db,
+        user_id=user.id,
+        event_type="PORTFOLIO_KILL_SWITCH",
+        message=f"Emergency Kill Switch halted {len(accounts)} account(s) and stopped {len(bots)} active bot(s).",
+        severity="CRITICAL",
+        account_id=accounts[0].id if accounts else None,
+    )
+    await db.commit()
+    return {"status": "halted", "accounts_halted": len(accounts), "bots_stopped": len(bots)}
+
+
+@router.post("/risk/resume-account")
+async def resume_risk_account(
+    account_id: str = Query(...),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    from app.engine.risk import evaluate_account_risk, record_risk_event
+
+    account = (
+        await db.execute(select(TradingAccount).where(TradingAccount.id == account_id, TradingAccount.user_id == user.id))
+    ).scalar_one_or_none()
+    if not account:
+        raise HTTPException(status_code=404, detail="Trading account not found")
+
+    positions = list((await db.execute(select(Position).where(Position.account_id == account.id))).scalars().all())
+    # Temporarily clear halt flag to check if real drawdown/daily loss limits are still breached
+    prev_halt = account.is_trading_halted
+    account.is_trading_halted = False
+    breached, reason = evaluate_account_risk(account, positions, market_data_manager.latest_ticks)
+    if breached:
+        account.is_trading_halted = prev_halt
+        raise HTTPException(status_code=400, detail=f"Cannot resume while risk limit is breached: {reason}")
+
+    account.halt_reason = None
+    await record_risk_event(
+        db,
+        user_id=user.id,
+        event_type="ACCOUNT_RESUMED",
+        message=f"Account '{account.name}' trading resumed by user.",
+        severity="INFO",
+        account_id=account.id,
+    )
+    await db.commit()
+    return {"status": "active", "account_id": account.id}

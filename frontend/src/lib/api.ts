@@ -170,6 +170,12 @@ export const api = {
     request<any>(`/api/apexpilot/bots/${botId}/scan`, { method: "POST" }),
   getBotActivity: (botId: string) =>
     request<any>(`/api/apexpilot/bots/${botId}/activity`),
+  getRiskDashboard: (accountId?: string) =>
+    request<any>(`/api/apexpilot/risk/dashboard${accountId ? `?account_id=${accountId}` : ""}`),
+  triggerPortfolioKillSwitch: (accountId?: string) =>
+    request<any>(`/api/apexpilot/risk/kill-switch${accountId ? `?account_id=${accountId}` : ""}`, { method: "POST" }),
+  resumeRiskAccount: (accountId: string) =>
+    request<any>(`/api/apexpilot/risk/resume-account?account_id=${accountId}`, { method: "POST" }),
   deleteBot: (botId: string) =>
     request<any>(`/api/apexpilot/bots/${botId}`, { method: "DELETE" }),
   emergencyStopAll: () =>

@@ -20,6 +20,7 @@ import {
 import { api } from "@/lib/api";
 import { TradingAccount } from "@/types/trading";
 import { EmptyState, SectionHeader, StatTile, StatusBadge, SurfaceCard } from "@/components/ui/SurfaceCard";
+import RiskDashboardView from "@/components/v2/RiskDashboardView";
 
 interface Props {
   activeAccount: TradingAccount;
@@ -56,6 +57,7 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
   const [formCapAlloc, setFormCapAlloc] = useState("25000");
   const [formEnableNow, setFormEnableNow] = useState(true);
   const [inspectorTab, setInspectorTab] = useState<"signals" | "trades" | "risk">("signals");
+  const [viewSection, setViewSection] = useState<"bots" | "risk">("bots");
   const [activity, setActivity] = useState<any>(null);
 
   const loadAll = useCallback(async () => {
@@ -299,6 +301,22 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
           badge={<StatusBadge label="PAPER_TRADING ONLY" tone="accent" />}
           right={
             <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center bg-[#080b11] border border-[#1e293b] rounded-lg p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setViewSection("bots")}
+                  className={`px-2.5 py-1 rounded-md font-medium ${viewSection === "bots" ? "bg-[#1b2436] text-white" : "text-[#8492a6] hover:text-white"}`}
+                >
+                  Bots
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewSection("risk")}
+                  className={`px-2.5 py-1 rounded-md font-medium ${viewSection === "risk" ? "bg-[#1b2436] text-white" : "text-[#8492a6] hover:text-white"}`}
+                >
+                  Risk Intelligence
+                </button>
+              </div>
               <button
                 type="button"
                 disabled={busy}
@@ -519,7 +537,9 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
         </SurfaceCard>
       )}
 
-      {bots.length === 0 ? (
+      {viewSection === "risk" ? (
+        <RiskDashboardView activeAccount={activeAccount} />
+      ) : bots.length === 0 ? (
         <EmptyState
           icon={<Bot className="w-8 h-8" />}
           title="No Trading Bots Configured"
