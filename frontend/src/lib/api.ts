@@ -93,6 +93,10 @@ export const api = {
   getInstruments: () => request<any[]>("/api/market/instruments"),
   getCandles: (symbol: string, timeframe: string, limit = 200) =>
     request<any[]>(`/api/market/candles/${symbol}?timeframe=${timeframe}&limit=${limit}`),
+  getOrderFlow: (symbol: string, timeframe: string, step?: number, limit = 10) =>
+    request<any>(
+      `/api/market/orderflow/${symbol}?timeframe=${timeframe}&limit=${limit}${step ? `&step=${step}` : ""}`
+    ),
   getMarketHealth: () => request<any>("/api/market/health"),
 
   // Accounts

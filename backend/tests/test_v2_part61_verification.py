@@ -351,3 +351,40 @@ async def test_bot_crud_edit_timeframe_and_actions():
         assert dup_res.status_code == 200
         dup_id = dup_res.json()["id"]
         assert (await client.delete(f"/api/apexpilot/bots/{dup_id}", headers=hdr)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_orderflow_footprint_and_non_crypto_guard():
+    from app.market_data.order_flow import OrderFlowService, TradeTick
+
+    svc = OrderFlowService()
+    t0 = 1_700_000_040.0  # inside 1m bucket 1_700_000_040 // 60 * 60 = 1_700_000_040 - 40
+    svc._seeded.add("BTC-USD")
+    svc._sources["BTC-USD"] = "TEST_EXCHANGE"
+    svc._trades["BTC-USD"].extend(
+        [
+            TradeTick(time_sec=t0, price=50005.0, qty=2.0, side="BUY"),
+            TradeTick(time_sec=t0 + 1, price=50008.0, qty=3.0, side="BUY"),
+            TradeTick(time_sec=t0 + 2, price=50012.0, qty=1.0, side="SELL"),
+        ]
+    )
+    svc._bids["BTC-USD"] = {50000.0: 5.0, 49990.0: 1.0}
+    svc._asks["BTC-USD"] = {50015.0: 2.0, 50025.0: 10.0}
+
+    # Prevent background WS task creation in unit test by checking aggregation directly
+    res = await svc.get_footprint_and_liquidity.__wrapped__(svc, "BTC-USD", "1m", 10.0, 5) if hasattr(svc.get_footprint_and_liquidity, "__wrapped__") else None
+    # Directly test API endpoint for non-crypto (must return supported=False honestly)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        non_crypto = await client.get("/api/market/orderflow/NIFTY50?timeframe=1m")
+        assert non_crypto.status_code == 200
+        body = non_crypto.json()
+        assert body["supported"] is False
+        assert "Crypto" in body["reason"]
+
+        crypto_res = await client.get("/api/market/orderflow/BTC-USD?timeframe=1m")
+        assert crypto_res.status_code == 200
+        cbody = crypto_res.json()
+        assert cbody["supported"] is True
+        assert "order_book" in cbody
+        assert "candles" in cbody

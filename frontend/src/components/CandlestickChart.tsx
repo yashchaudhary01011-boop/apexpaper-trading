@@ -25,6 +25,7 @@ import {
   Trash2,
   SlidersHorizontal,
   RotateCcw,
+  Activity,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Candle, Instrument, MarketTick, Order, Position } from "@/types/trading";
@@ -37,6 +38,7 @@ import {
   calcVWAP,
 } from "@/lib/indicators";
 import ChartDrawingLayer, { DrawingItem, DrawingTool } from "@/components/ChartDrawingLayer";
+import OrderFlowFootprintView from "@/components/OrderFlowFootprintView";
 
 const TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
 const TF_SECONDS: Record<string, number> = {
@@ -93,6 +95,7 @@ export default function CandlestickChart({
   const loadedKeyRef = useRef<string>("");
 
   const [timeframe, setTimeframe] = useState<string>("1m");
+  const [viewMode, setViewMode] = useState<"chart" | "footprint">("chart");
   const [chartType, setChartType] = useState<ChartType>("candles");
   const [isLogScale, setIsLogScale] = useState(false);
   const [showBidAsk, setShowBidAsk] = useState(true);
@@ -716,6 +719,34 @@ export default function CandlestickChart({
         )}
 
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* View Mode: Price Chart vs Order Flow Footprint */}
+          <div className="flex items-center gap-0.5 bg-terminal-bg p-0.5 rounded border border-terminal-border">
+            <button
+              type="button"
+              onClick={() => setViewMode("chart")}
+              className={`px-2 py-0.5 text-[11px] font-medium rounded transition ${
+                viewMode === "chart"
+                  ? "bg-[#1b2436] text-white font-semibold"
+                  : "text-terminal-muted hover:text-white"
+              }`}
+            >
+              Chart
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("footprint")}
+              className={`px-2 py-0.5 text-[11px] font-medium rounded transition inline-flex items-center gap-1 ${
+                viewMode === "footprint"
+                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold"
+                  : "text-terminal-muted hover:text-white"
+              }`}
+              title="Candle Footprint (Buy/Sell Order Flow & L2 Liquidity)"
+            >
+              <Activity className="w-3 h-3" />
+              Footprint
+            </button>
+          </div>
+
           {/* Timeframes */}
           <div className="flex items-center gap-0.5 bg-terminal-bg p-0.5 rounded border border-terminal-border">
             {TIMEFRAMES.map((tf) => (
@@ -846,8 +877,16 @@ export default function CandlestickChart({
         </div>
       </div>
 
+      {viewMode === "footprint" && (
+        <OrderFlowFootprintView
+          symbol={instrument.symbol}
+          timeframe={timeframe}
+          latestTick={latestTick}
+        />
+      )}
+
       {/* Main Chart Body: Left Drawing Rail + Canvas + Optional Oscillator Pane */}
-      <div className="flex-1 flex min-h-0">
+      <div className={viewMode === "footprint" ? "hidden" : "flex-1 flex min-h-0"}>
         {/* Left Drawing Toolbar */}
         <div className="w-9 shrink-0 bg-terminal-bg border-r border-terminal-border flex flex-col items-center py-2 gap-1.5">
           {(
