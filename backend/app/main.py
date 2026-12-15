@@ -151,8 +151,13 @@ async def reliability_monitoring_middleware(request: Request, call_next):
 
 @app.get("/health")
 async def root_health():
+    from app.services.ws_broadcaster import ws_broadcaster
+
     return {
         "status": "ok",
         "environment": settings.ENVIRONMENT,
+        "execution_mode": "PAPER_TRADING_ONLY",
+        "bot_runner_running": bot_runner._running,
+        "ws_connections": ws_broadcaster.stats(),
         "market_data": market_data_manager.health(),
     }

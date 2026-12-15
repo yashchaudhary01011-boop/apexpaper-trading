@@ -75,6 +75,7 @@ async def test_multi_bot_no_duplicate_signals_and_backtest_honesty():
             headers=hdr,
         )
         strat_id = s_res.json()["strategy"]["id"]
+        assert (await client.post(f"/api/apexpilot/strategies/{strat_id}/approve", json={"note": "Approved"}, headers=hdr)).status_code == 200
 
         b1 = (
             await client.post(

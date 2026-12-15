@@ -156,7 +156,8 @@ async def test_apexpilot_full_e2e_workflow():
         compat = (await client.get("/api/apexpilot/pairs/compatibility?timeframe=15m", headers=headers)).json()
         assert len(compat) >= 30
 
-        # 9. Enable Bot & Evaluate Live Signal + Correlation Guard
+        # 9. Approve Strategy & Enable Bot + Evaluate Live Signal + Correlation Guard
+        assert (await client.post(f"/api/apexpilot/strategies/{strat['id']}/approve", json={"note": "Approved for E2E"}, headers=headers)).status_code == 200
         en = await client.post(f"/api/apexpilot/bots/{bot['id']}/action", json={"action": "enable"}, headers=headers)
         assert en.status_code == 200 and en.json()["status"] == "ACTIVE"
 
