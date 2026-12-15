@@ -250,7 +250,19 @@ def validate_strategy_dsl(
         for idx, hrule in enumerate(dsl.market_scope.htf_rules):
             all_conds.extend(_flatten_conditions(hrule.long_conditions, f"market_scope.htf_rules[{idx}].long_conditions"))
             all_conds.extend(_flatten_conditions(hrule.short_conditions, f"market_scope.htf_rules[{idx}].short_conditions"))
-    if not all_conds:
+    if dsl.metadata.author_mode == "CODE_LAB" or dsl.python_code:
+        from app.apexpilot.code_sandbox import validate_python_strategy_ast
+        py_res = validate_python_strategy_ast(dsl.python_code or "")
+        for perr in py_res.get("errors", []):
+            errors.append(
+                ValidationIssue(
+                    field="python_code",
+                    code=perr.get("code", "PYTHON_SANDBOX_ERROR"),
+                    explanation=f"Line {perr.get('line', 1)}: {perr.get('message', 'Invalid Python code')}",
+                    suggested_correction="Fix the Python syntax or sandbox restriction and define generate_signal(ctx).",
+                )
+            )
+    elif not all_conds:
         errors.append(
             ValidationIssue(
                 field="entry",

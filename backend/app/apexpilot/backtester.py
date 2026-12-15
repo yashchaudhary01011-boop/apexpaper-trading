@@ -235,6 +235,28 @@ def _simulate_candles_slice(
     slip_mult = slippage_bps / 10000.0
     comm_mult = commission_bps / 10000.0
 
+    python_signals: Optional[Dict[int, Tuple[Optional[str], Dict[str, Any], str]]] = None
+    if config.get("python_code"):
+        from app.apexpilot.code_sandbox import evaluate_python_series_in_sandbox
+        py_batch = evaluate_python_series_in_sandbox(
+            config["python_code"],
+            candles,
+            config.get("indicators", {}),
+            list(range(30, len(candles) - 1)),
+            timeout_sec=12.0,
+        )
+        python_signals = {}
+        direction_cfg = str(config.get("direction", "BOTH")).upper()
+        snaps_map = py_batch.get("snapshots") or {}
+        for item in py_batch.get("results") or []:
+            idx_k = int(item["index"])
+            s_val = item.get("signal")
+            if direction_cfg == "LONG" and s_val == "SELL":
+                s_val = None
+            elif direction_cfg == "SHORT" and s_val == "BUY":
+                s_val = None
+            python_signals[idx_k] = (s_val, snaps_map.get(str(idx_k), {}), str(item.get("reason") or "Python Code Lab"))
+
     for i in range(30, len(candles) - 1):
         bar = candles[i]
         next_bar = candles[i + 1]
@@ -371,11 +393,14 @@ def _simulate_candles_slice(
 
         # 2. Evaluate causal entry signal using ONLY `candles[max(0, i-120):i+1]`, enter at `next_bar.open`
         if open_pos is None and balance > 10.0:
-            sig, _, snap_entry, reason = evaluate_strategy_on_candles(
-                config,
-                candles[max(0, i - 120) : i + 1],
-                htf_candles=htf_candles,
-            )
+            if python_signals is not None:
+                sig, snap_entry, reason = python_signals.get(i, (None, {}, "No Python signal"))
+            else:
+                sig, _, snap_entry, reason = evaluate_strategy_on_candles(
+                    config,
+                    candles[max(0, i - 120) : i + 1],
+                    htf_candles=htf_candles,
+                )
             if sig in ("BUY", "SELL"):
                 raw_open = next_bar.open
                 fill_entry = (

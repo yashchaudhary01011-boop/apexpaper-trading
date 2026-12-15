@@ -20,6 +20,7 @@ import { PlannedBadge, SectionHeader, StatusBadge, SurfaceCard } from "@/compone
 import VisualStrategyCanvas from "@/components/v2/visual/VisualStrategyCanvas";
 import { createDefaultVisualGraph, VisualGraph } from "@/components/v2/visual/graphTypes";
 import IndicatorBuilderPanel, { IndicatorBuilderState } from "@/components/v2/visual/IndicatorBuilderPanel";
+import CodeLabEditor, { DEFAULT_CODE_LAB_TEMPLATE } from "@/components/v2/CodeLabEditor";
 
 type LabMode = "visual" | "indicator" | "ai" | "code";
 
@@ -51,6 +52,7 @@ export default function StrategyLabView({
   const [tpPct, setTpPct] = useState("3.0");
   const [riskPct, setRiskPct] = useState("1.0");
   const [direction, setDirection] = useState<"BOTH" | "LONG" | "SHORT">("BOTH");
+  const [pythonCode, setPythonCode] = useState<string>(DEFAULT_CODE_LAB_TEMPLATE);
 
   // Visual Canvas state + Undo/Redo
   const [visualGraph, setVisualGraph] = useState<VisualGraph>(() => createDefaultVisualGraph());
@@ -150,7 +152,10 @@ export default function StrategyLabView({
     if (s.config?.sl_pct) setSlPct(String(s.config.sl_pct));
     if (s.config?.tp_pct) setTpPct(String(s.config.tp_pct));
     if (s.config?.risk_per_trade_pct) setRiskPct(String(s.config.risk_per_trade_pct));
-    if (s.visual_graph) {
+    if (s.dsl?.python_code || s.config?.python_code) {
+      setPythonCode(s.dsl?.python_code || s.config?.python_code);
+      setMode("code");
+    } else if (s.visual_graph) {
       setVisualGraph(s.visual_graph);
       setMode("visual");
     }
@@ -163,7 +168,8 @@ export default function StrategyLabView({
 
     return {
       dsl_version: "2.0",
-      metadata: { name, author_mode: mode.toUpperCase() },
+      metadata: { name, author_mode: mode === "code" ? "CODE_LAB" : mode.toUpperCase() },
+      ...(mode === "code" ? { python_code: pythonCode } : {}),
       market_scope: {
         market: "MULTI_ASSET",
         instruments: [symbol],
@@ -207,7 +213,7 @@ export default function StrategyLabView({
         status: savedStrategy?.approval_status || (validationResult?.is_valid ? "VALIDATED" : "DRAFT"),
       },
     };
-  }, [mode, compiledFromGraph, archResult, name, symbol, timeframe, indState, direction, slPct, tpPct, riskPct, savedStrategy, validationResult]);
+  }, [mode, compiledFromGraph, archResult, name, symbol, timeframe, indState, direction, slPct, tpPct, riskPct, savedStrategy, validationResult, pythonCode]);
 
   const handleGenerateAI = async () => {
     if (!prompt.trim()) return;
@@ -312,7 +318,7 @@ export default function StrategyLabView({
     { id: "visual", label: "Visual Builder", icon: <Workflow className="w-3.5 h-3.5" />, supported: true },
     { id: "indicator", label: "Indicator Builder", icon: <Sliders className="w-3.5 h-3.5" />, supported: true },
     { id: "ai", label: "AI Architect", icon: <Sparkles className="w-3.5 h-3.5" />, supported: true },
-    { id: "code", label: "Code Lab", icon: <Code2 className="w-3.5 h-3.5" />, supported: false },
+    { id: "code", label: "Code Lab", icon: <Code2 className="w-3.5 h-3.5" />, supported: true },
   ];
 
   return (
@@ -456,10 +462,12 @@ export default function StrategyLabView({
           )}
 
           {mode === "code" && (
-            <div className="bg-[#141b29] border border-[#1e293b] rounded-xl p-6 text-center text-xs space-y-2">
-              <PlannedBadge label="Code Lab Sandbox: Scheduled V2 Phase" />
-              <p className="text-[#8492a6]">Isolated Python sandbox execution is scheduled for a subsequent phase.</p>
-            </div>
+            <CodeLabEditor
+              code={pythonCode}
+              onChangeCode={setPythonCode}
+              symbol={symbol}
+              timeframe={timeframe}
+            />
           )}
         </div>
 
@@ -467,7 +475,7 @@ export default function StrategyLabView({
         <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
           <button
             type="button"
-            disabled={validating || mode === "code"}
+            disabled={validating}
             onClick={handleValidate}
             className="px-3.5 py-2 rounded-lg bg-[#1b2436] hover:bg-[#253147] border border-[#334155] text-white font-semibold flex items-center gap-1.5"
           >
@@ -477,7 +485,7 @@ export default function StrategyLabView({
 
           <button
             type="button"
-            disabled={saving || mode === "code"}
+            disabled={saving}
             onClick={handleSaveDraft}
             className="px-3.5 py-2 rounded-lg bg-terminal-accent hover:bg-blue-600 disabled:opacity-50 text-white font-semibold flex items-center gap-1.5"
           >

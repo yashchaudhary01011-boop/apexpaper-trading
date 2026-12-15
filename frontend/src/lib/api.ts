@@ -249,6 +249,12 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getStrategy: (strategyId: string) => request<any>(`/api/apexpilot/strategies/${strategyId}`),
+  getCodeLabTemplates: () => request<{ templates: any[] }>("/api/apexpilot/code-lab/templates"),
+  testCodeLab: (payload: { code: string; symbol: string; timeframe: string; bars?: number; indicators?: any }) =>
+    request<any>("/api/apexpilot/code-lab/test", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   approveStrategy: (strategyId: string, note?: string) =>
     request<any>(`/api/apexpilot/strategies/${strategyId}/approve`, {
       method: "POST",

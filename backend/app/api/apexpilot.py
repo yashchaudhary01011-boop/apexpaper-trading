@@ -1407,3 +1407,81 @@ async def apexpilot_dashboard(
         "win_rate": win_rate,
         "open_positions": open_positions,
     }
+
+
+class CodeLabTestReq(BaseModel):
+    code: str = Field(min_length=1, max_length=16000)
+    symbol: str = "BTC-USD"
+    timeframe: str = Field(default="15m", pattern="^(1m|5m|15m|1h|4h|1d)$")
+    bars: int = Field(default=120, ge=35, le=300)
+    indicators: Optional[Dict[str, Any]] = None
+
+
+@router.get("/code-lab/templates")
+async def get_code_lab_templates(user: User = Depends(get_current_user)):
+    from app.apexpilot.code_sandbox import CODE_LAB_TEMPLATES
+    return {"templates": CODE_LAB_TEMPLATES}
+
+
+@router.post("/code-lab/test")
+async def test_code_lab_strategy(
+    payload: CodeLabTestReq,
+    user: User = Depends(get_current_user),
+):
+    from app.apexpilot.code_sandbox import (
+        evaluate_python_series_in_sandbox,
+        validate_python_strategy_ast,
+    )
+
+    ast_res = validate_python_strategy_ast(payload.code)
+    if not ast_res["valid"]:
+        return {
+            "valid": False,
+            "ok": False,
+            "errors": ast_res["errors"],
+            "error": ast_res["errors"][0]["message"],
+            "line": ast_res["errors"][0].get("line", 1),
+            "logs": [],
+            "signals": [],
+            "bars_evaluated": 0,
+            "runtime_ms": 0.0,
+        }
+
+    candles = await market_data_manager.get_candles(payload.symbol.upper(), payload.timeframe, payload.bars)
+    if len(candles) < 35:
+        return {
+            "valid": True,
+            "ok": False,
+            "errors": [],
+            "error": f"Insufficient historical candles for {payload.symbol} ({len(candles)} < 35).",
+            "line": 1,
+            "logs": [],
+            "signals": [],
+            "bars_evaluated": len(candles),
+            "runtime_ms": 0.0,
+        }
+
+    indices = list(range(30, len(candles)))
+    res = evaluate_python_series_in_sandbox(
+        payload.code,
+        candles,
+        payload.indicators or {},
+        indices,
+        timeout_sec=6.0,
+    )
+    all_results = res.get("results") or []
+    triggered = [r for r in all_results if r.get("signal") in ("BUY", "SELL")]
+    last_idx = str(len(candles) - 1)
+    return {
+        "valid": True,
+        "ok": bool(res.get("ok")),
+        "error": res.get("error"),
+        "line": res.get("line", 1),
+        "errors": res.get("errors", []),
+        "logs": res.get("logs", []),
+        "signals": triggered[-20:],
+        "signals_count": len(triggered),
+        "bars_evaluated": len(all_results),
+        "runtime_ms": res.get("runtime_ms", 0.0),
+        "last_snapshot": (res.get("snapshots") or {}).get(last_idx, {}),
+    }

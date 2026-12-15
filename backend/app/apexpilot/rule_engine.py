@@ -270,6 +270,18 @@ def evaluate_strategy_on_candles(
     Returns: (signal_side: 'BUY'|'SELL'|None, satisfied_conditions, indicator_snapshot, explanation)
     """
     params = config.get("indicators", {})
+    if config.get("python_code"):
+        from app.apexpilot.code_sandbox import evaluate_python_bar_in_sandbox
+        sig_side, satisfied, snap, reason = evaluate_python_bar_in_sandbox(
+            config["python_code"], candles, params
+        )
+        direction = config.get("direction", "BOTH").upper()
+        if direction == "LONG" and sig_side == "SELL":
+            return None, [], snap, "SELL signal filtered by LONG-only direction."
+        if direction == "SHORT" and sig_side == "BUY":
+            return None, [], snap, "BUY signal filtered by SHORT-only direction."
+        return sig_side, satisfied, snap, reason
+
     snap = compute_indicator_snapshot(candles, params)
     if not snap:
         return None, [], {}, "Insufficient historical candles for indicator evaluation."

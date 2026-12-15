@@ -133,6 +133,7 @@ class StrategyDSLv2(BaseModel):
     position_sizing: DSLPositionSizing = Field(default_factory=DSLPositionSizing)
     risk_constraints: DSLRiskConstraints = Field(default_factory=DSLRiskConstraints)
     execution_preferences: DSLExecutionPreferences = Field(default_factory=DSLExecutionPreferences)
+    python_code: Optional[str] = None
     unsupported_requests: List[str] = Field(default_factory=list)
     lifecycle: DSLLifecycle = Field(default_factory=DSLLifecycle)
 
@@ -196,6 +197,7 @@ def compile_dsl_to_v1_config(dsl: StrategyDSLv2) -> Dict[str, Any]:
         "tp_targets": [t.model_dump() for t in dsl.exit.targets] if dsl.exit.targets else None,
         "trailing_stop_pct": dsl.exit.trailing_stop_pct,
         "risk_per_trade_pct": float(dsl.position_sizing.risk_per_trade_pct),
+        **({"python_code": dsl.python_code} if dsl.metadata.author_mode == "CODE_LAB" and dsl.python_code else {}),
     }
 
 
