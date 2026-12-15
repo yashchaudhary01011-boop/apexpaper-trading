@@ -172,6 +172,7 @@ async def test_async_duplicate_409_cancel_and_restart_recovery():
         )
         assert s_res.status_code == 200
         sid = s_res.json()["strategy"]["id"]
+        assert (await client.post(f"/api/apexpilot/strategies/{sid}/approve", headers=hdr, json={"note": "Approved for bot test"})).status_code == 200
 
         # Seed an active RUNNING job for (uid, sid)
         job_id = str(uuid.uuid4())
@@ -299,6 +300,7 @@ async def test_bot_crud_edit_timeframe_and_actions():
         )
         assert s_res.status_code == 200
         sid = s_res.json()["strategy"]["id"]
+        assert (await client.post(f"/api/apexpilot/strategies/{sid}/approve", headers=hdr, json={"note": "Approved for bot test"})).status_code == 200
 
         # Create bot with custom 5m timeframe
         c_res = await client.post(

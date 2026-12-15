@@ -53,7 +53,10 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
   const [formMaxDaily, setFormMaxDaily] = useState("20");
   const [formMaxDd, setFormMaxDd] = useState("15.0");
   const [formMaxSpread, setFormMaxSpread] = useState("35");
+  const [formCapAlloc, setFormCapAlloc] = useState("25000");
   const [formEnableNow, setFormEnableNow] = useState(true);
+  const [inspectorTab, setInspectorTab] = useState<"signals" | "trades" | "risk">("signals");
+  const [activity, setActivity] = useState<any>(null);
 
   const loadAll = useCallback(async () => {
     try {
@@ -86,6 +89,14 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
   }, [loadAll]);
 
   const selectedBot = bots.find((b) => b.id === selectedBotId) || bots[0] || null;
+
+  useEffect(() => {
+    if (!selectedBot?.id) {
+      setActivity(null);
+      return;
+    }
+    api.getBotActivity(selectedBot.id).then(setActivity).catch(() => {});
+  }, [selectedBot?.id, bots]);
   const activeCount = bots.filter((b) => b.status === "ACTIVE").length;
   const pausedCount = bots.filter((b) => b.status === "PAUSED").length;
   const haltedCount = bots.filter((b) => b.status === "HALTED" || b.status === "STOPPED").length;
@@ -104,7 +115,8 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
     setFormMaxDaily("20");
     setFormMaxDd("15.0");
     setFormMaxSpread("35");
-    setFormEnableNow(true);
+    setFormCapAlloc("25000");
+    setFormEnableNow(firstStrat?.approval_status === "APPROVED");
     setFormOpen(true);
   };
 
@@ -122,6 +134,7 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
     setFormMaxDaily(String(rc.max_daily_trades ?? 20));
     setFormMaxDd(String(rc.max_drawdown_pct ?? 15.0));
     setFormMaxSpread(String(rc.max_spread_bps ?? 35));
+    setFormCapAlloc(String(rc.capital_allocation ?? 25000));
     setFormOpen(true);
   };
 
@@ -149,6 +162,7 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
     }
 
     const risk_config = {
+      capital_allocation: Math.max(100, Number(formCapAlloc) || 25000),
       risk_per_trade_pct: Math.max(0.1, Number(formRiskPct) || 1.0),
       max_open_positions: Math.max(1, Math.round(Number(formMaxOpen) || 5)),
       max_daily_trades: Math.max(1, Math.round(Number(formMaxDaily) || 20)),
@@ -366,7 +380,7 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
                   {strategies.length === 0 && <option value="">No strategies found — create one in Strategy Lab</option>}
                   {strategies.map((s) => (
                     <option key={s.id} value={s.id}>
-                      {s.name} (v{s.version})
+                      {s.name} (v{s.version} · {s.approval_status || "DRAFT"})
                     </option>
                   ))}
                 </select>
@@ -443,7 +457,11 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
               )}
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+              <div>
+                <label className="block text-[#8492a6] mb-1">Cap. Alloc ($)</label>
+                <input type="number" step="100" value={formCapAlloc} onChange={(e) => setFormCapAlloc(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-[#080b11] border border-[#1e293b] text-white font-mono" />
+              </div>
               <div>
                 <label className="block text-[#8492a6] mb-1">Risk / Trade %</label>
                 <input type="number" step="0.1" value={formRiskPct} onChange={(e) => setFormRiskPct(e.target.value)} className="w-full px-2.5 py-1.5 rounded-lg bg-[#080b11] border border-[#1e293b] text-white font-mono" />
@@ -737,57 +755,122 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
                   </div>
                 </div>
 
-                {/* Risk Summary */}
-                <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
-                  <div className="p-2 rounded bg-[#141b29] border border-[#1e293b]">
-                    <span className="text-[#8492a6]">Risk / Trade: </span>
-                    <span className="text-white">{selectedBot.risk_config?.risk_per_trade_pct ?? 1}%</span>
-                  </div>
-                  <div className="p-2 rounded bg-[#141b29] border border-[#1e293b]">
-                    <span className="text-[#8492a6]">Max Open: </span>
-                    <span className="text-white">{selectedBot.risk_config?.max_open_positions ?? 5}</span>
-                  </div>
-                  <div className="p-2 rounded bg-[#141b29] border border-[#1e293b]">
-                    <span className="text-[#8492a6]">Max DD: </span>
-                    <span className="text-white">{selectedBot.risk_config?.max_drawdown_pct ?? 15}%</span>
-                  </div>
-                  <div className="p-2 rounded bg-[#141b29] border border-[#1e293b]">
-                    <span className="text-[#8492a6]">Max Spread: </span>
-                    <span className="text-white">{selectedBot.risk_config?.max_spread_bps ?? 35} bps</span>
-                  </div>
+                {/* Inspector Sub-Tabs */}
+                <div className="flex items-center gap-1 border-b border-[#1e293b] pb-2 text-xs">
+                  {(
+                    [
+                      { id: "signals", label: `Signals & Logs (${(activity?.signals || botSignals).length})` },
+                      { id: "trades", label: `Trades (${activity?.trades?.length ?? 0})` },
+                      { id: "risk", label: "Risk & Config" },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setInspectorTab(t.id)}
+                      className={`px-2.5 py-1 rounded-md font-medium ${
+                        inspectorTab === t.id
+                          ? "bg-[#1b2436] text-white border border-[#334155]"
+                          : "text-[#8492a6] hover:text-white"
+                      }`}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
                 </div>
 
-                <div>
-                  <div className="text-xs font-semibold text-white mb-2 flex items-center gap-1.5">
-                    <Radio className="w-3.5 h-3.5 text-terminal-accent" />
-                    Recent Signals ({botSignals.length})
+                {inspectorTab === "risk" && (
+                  <div className="grid grid-cols-2 gap-2 text-[11px] font-mono">
+                    <div className="p-2 rounded bg-[#141b29] border border-[#1e293b]">
+                      <span className="text-[#8492a6]">Capital Alloc: </span>
+                      <span className="text-white">${Number(selectedBot.risk_config?.capital_allocation ?? 100000).toLocaleString()}</span>
+                    </div>
+                    <div className="p-2 rounded bg-[#141b29] border border-[#1e293b]">
+                      <span className="text-[#8492a6]">Risk / Trade: </span>
+                      <span className="text-white">{selectedBot.risk_config?.risk_per_trade_pct ?? 1}%</span>
+                    </div>
+                    <div className="p-2 rounded bg-[#141b29] border border-[#1e293b]">
+                      <span className="text-[#8492a6]">Max Open: </span>
+                      <span className="text-white">{selectedBot.risk_config?.max_open_positions ?? 5}</span>
+                    </div>
+                    <div className="p-2 rounded bg-[#141b29] border border-[#1e293b]">
+                      <span className="text-[#8492a6]">Max DD: </span>
+                      <span className="text-white">{selectedBot.risk_config?.max_drawdown_pct ?? 15}%</span>
+                    </div>
+                    <div className="p-2 rounded bg-[#141b29] border border-[#1e293b]">
+                      <span className="text-[#8492a6]">Daily Loss Cap: </span>
+                      <span className="text-white">{selectedBot.risk_config?.max_daily_loss_pct ?? 4}%</span>
+                    </div>
+                    <div className="p-2 rounded bg-[#141b29] border border-[#1e293b]">
+                      <span className="text-[#8492a6]">Strategy State: </span>
+                      <span className={activity?.strategy_approval_status === "APPROVED" ? "text-emerald-400" : "text-amber-300"}>
+                        {activity?.strategy_approval_status || "DRAFT"} (v{selectedBot.strategy_version})
+                      </span>
+                    </div>
                   </div>
-                  <div className="space-y-2 max-h-72 overflow-y-auto">
-                    {botSignals.length === 0 ? (
-                      <div className="text-xs text-[#8492a6] py-4 text-center">
-                        No signals recorded for this bot yet. Click Scan Now to evaluate live candles.
-                      </div>
+                )}
+
+                {inspectorTab === "trades" && (
+                  <div className="space-y-2 max-h-72 overflow-y-auto text-xs">
+                    {!activity?.trades?.length ? (
+                      <div className="text-[#8492a6] py-4 text-center">No closed trades recorded for this bot yet.</div>
                     ) : (
-                      botSignals.slice(0, 15).map((s) => (
-                        <div
-                          key={s.id}
-                          className="p-2.5 rounded-lg bg-[#141b29] border border-[#1e293b] text-xs space-y-1"
-                        >
-                          <div className="flex items-center justify-between">
-                            <span className="font-semibold text-white">
-                              {s.symbol} · {s.side} ({s.timeframe})
-                            </span>
-                            <StatusBadge
-                              label={s.action}
-                              tone={s.action === "EXECUTED" ? "bull" : s.action === "SKIPPED" ? "warn" : "bear"}
-                            />
+                      activity.trades.map((tr: any) => (
+                        <div key={tr.id} className="p-2 rounded-lg bg-[#141b29] border border-[#1e293b] flex items-center justify-between font-mono text-[11px]">
+                          <div>
+                            <span className="text-white font-semibold">{tr.symbol}</span>{" "}
+                            <span className={tr.side === "BUY" ? "text-emerald-400" : "text-red-400"}>{tr.side}</span>{" "}
+                            <span className="text-[#8492a6]">qty {tr.quantity}</span>
+                            <div className="text-[10px] text-[#8492a6]">{tr.close_reason}</div>
                           </div>
-                          <div className="text-[11px] text-[#8492a6]">{s.reason_text}</div>
+                          <span className={tr.net_pnl >= 0 ? "text-emerald-400 font-semibold" : "text-red-400 font-semibold"}>
+                            {tr.net_pnl >= 0 ? "+" : ""}${Number(tr.net_pnl).toFixed(2)}
+                          </span>
                         </div>
                       ))
                     )}
                   </div>
-                </div>
+                )}
+
+                {inspectorTab === "signals" && (
+                  <div>
+                    <div className="text-xs font-semibold text-white mb-2 flex items-center gap-1.5">
+                      <Radio className="w-3.5 h-3.5 text-terminal-accent" />
+                      Recent Signals &amp; Event Logs
+                    </div>
+                    <div className="space-y-2 max-h-72 overflow-y-auto">
+                      {activity?.notifications?.slice(0, 5).map((n: any) => (
+                        <div key={n.id} className="p-2 rounded-lg bg-[#0d121b] border border-[#1e293b] text-[11px]">
+                          <div className="font-semibold text-cyan-300">{n.title}</div>
+                          <div className="text-[#8492a6]">{n.message}</div>
+                        </div>
+                      ))}
+                      {(activity?.signals || botSignals).length === 0 ? (
+                        <div className="text-xs text-[#8492a6] py-4 text-center">
+                          No signals recorded for this bot yet. Click Scan Now to evaluate live candles.
+                        </div>
+                      ) : (
+                        (activity?.signals || botSignals).slice(0, 15).map((s: any) => (
+                          <div
+                            key={s.id}
+                            className="p-2.5 rounded-lg bg-[#141b29] border border-[#1e293b] text-xs space-y-1"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold text-white">
+                                {s.symbol} · {s.side} ({s.timeframe})
+                              </span>
+                              <StatusBadge
+                                label={s.action}
+                                tone={s.action === "EXECUTED" ? "bull" : s.action === "SKIPPED" ? "warn" : "bear"}
+                              />
+                            </div>
+                            <div className="text-[11px] text-[#8492a6]">{s.reason_text}</div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
               </SurfaceCard>
             )}
           </div>

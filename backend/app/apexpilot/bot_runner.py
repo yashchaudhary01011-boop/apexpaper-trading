@@ -17,7 +17,7 @@ from app.engine.execution import execution_engine
 from app.engine.pnl import compute_account_metrics
 from app.market_data.manager import market_data_manager
 from app.models.account import TradingAccount
-from app.models.apexpilot import BotNotification, BotSignal, Strategy, TradingBot
+from app.models.apexpilot import BotNotification, BotSignal, Strategy, StrategyVersion, TradingBot
 from app.models.position import Position
 from app.schemas.order import OrderCreate
 from app.services.ws_broadcaster import ws_broadcaster
@@ -35,6 +35,7 @@ CORRELATION_GROUPS = {
 }
 
 DEFAULT_RISK_CONFIG = {
+    "capital_allocation": 100000.0,
     "risk_per_trade_pct": 1.0,
     "max_daily_loss_pct": 4.0,
     "max_drawdown_pct": 15.0,
@@ -214,7 +215,27 @@ class ApexPilotBotRunner:
         if not strategy or not account:
             return created_signals
 
-        config = json.loads(strategy.config_json)
+        # Enforce approved, immutable StrategyVersion execution
+        sv_res = await db.execute(
+            select(StrategyVersion).where(
+                StrategyVersion.strategy_id == strategy.id,
+                StrategyVersion.version == bot.strategy_version,
+            )
+        )
+        sv = sv_res.scalar_one_or_none()
+        is_approved = (sv is not None and sv.approval_status == "APPROVED") or (
+            strategy.approval_status == "APPROVED" and (strategy.approved_version or strategy.version) == bot.strategy_version
+        )
+        if not is_approved:
+            bot.status = "PAUSED"
+            bot.halt_reason = f"Strategy v{bot.strategy_version} is not APPROVED for execution."
+            await emit_notification(
+                db, bot.user_id, "RISK_LIMIT", f"{bot.name} Blocked", bot.halt_reason,
+                bot_id=bot.id, dedup_key=f"unapproved-{bot.id}-v{bot.strategy_version}",
+            )
+            return created_signals
+
+        config = json.loads(sv.config_json if sv else strategy.config_json)
         risk_cfg = {**DEFAULT_RISK_CONFIG, **json.loads(bot.risk_config_json)}
         stats = json.loads(bot.stats_json)
         last_bars = json.loads(bot.last_evaluated_bar_json or "{}")
@@ -364,15 +385,17 @@ class ApexPilotBotRunner:
                 created_signals.append(sig_rec)
                 continue
 
-            # Calculate risk-based quantity (normalized to USD)
+            # Calculate risk-based quantity (normalized to USD) capped by per-bot capital allocation
             inst = market_data_manager.get_instrument(sym)
             fx = market_data_manager.get_fx_rate_to_usd(inst.quote_asset if inst else "USD")
-            risk_usd = metrics["equity"] * (risk_pct / 100.0)
+            cap_alloc = float(risk_cfg.get("capital_allocation") or metrics["equity"])
+            effective_equity = min(metrics["equity"], max(100.0, cap_alloc))
+            risk_usd = effective_equity * (risk_pct / 100.0)
             sl_dist_usd = abs(entry_ref - sl_price) * fx
             if sl_dist_usd <= 0:
                 continue
             qty = risk_usd / sl_dist_usd
-            max_qty = (metrics["buying_power"] * 0.5) / (entry_ref * fx) if entry_ref * fx > 0 else qty
+            max_qty = (min(metrics["buying_power"], effective_equity) * 0.5) / (entry_ref * fx) if entry_ref * fx > 0 else qty
             qty = round(min(qty, max_qty), inst.qty_precision if inst else 4)
             if qty <= 0:
                 continue

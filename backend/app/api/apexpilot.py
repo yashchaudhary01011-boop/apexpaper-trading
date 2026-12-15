@@ -1061,6 +1061,21 @@ async def list_bots(user: User = Depends(get_current_user), db: AsyncSession = D
     return [_serialize_bot(b, strat_names.get(b.strategy_id, "")) for b in res.scalars().all()]
 
 
+async def _get_approved_strategy_version(db: AsyncSession, strat: Strategy) -> Optional[int]:
+    """Return latest APPROVED immutable StrategyVersion number for a strategy, or None."""
+    sv_res = await db.execute(
+        select(StrategyVersion)
+        .where(StrategyVersion.strategy_id == strat.id, StrategyVersion.approval_status == "APPROVED")
+        .order_by(StrategyVersion.version.desc())
+    )
+    sv = sv_res.scalars().first()
+    if sv:
+        return sv.version
+    if strat.approval_status == "APPROVED":
+        return strat.approved_version or strat.version
+    return None
+
+
 @router.post("/bots")
 async def create_bot(
     payload: CreateBotReq,
@@ -1075,6 +1090,13 @@ async def create_bot(
     if not a_res.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Account not found")
 
+    approved_ver = await _get_approved_strategy_version(db, strat)
+    if payload.enable_immediately and approved_ver is None:
+        raise HTTPException(
+            status_code=400,
+            detail="Only APPROVED strategies can start immediately. Approve this strategy in Strategy Lab first.",
+        )
+
     cfg = json.loads(strat.config_json)
     chosen_tf = payload.timeframe or str(cfg.get("timeframe", "15m"))
     if chosen_tf not in VALID_BOT_TIMEFRAMES:
@@ -1083,7 +1105,7 @@ async def create_bot(
         user_id=user.id,
         account_id=payload.account_id,
         strategy_id=strat.id,
-        strategy_version=strat.version,
+        strategy_version=approved_ver or strat.version,
         name=payload.name,
         status="ACTIVE" if payload.enable_immediately else "PAUSED",
         pairs_mode=payload.pairs_mode,
@@ -1147,6 +1169,103 @@ async def update_bot(
     return _serialize_bot(bot, strat_row.name if strat_row else "")
 
 
+@router.get("/bots/{bot_id}/activity")
+async def get_bot_activity(
+    bot_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(select(TradingBot).where(TradingBot.id == bot_id, TradingBot.user_id == user.id))
+    bot = res.scalar_one_or_none()
+    if not bot:
+        raise HTTPException(status_code=404, detail="Bot not found")
+
+    strat_row = (await db.execute(select(Strategy).where(Strategy.id == bot.strategy_id))).scalar_one_or_none()
+    sig_res = await db.execute(
+        select(BotSignal)
+        .where(BotSignal.bot_id == bot.id, BotSignal.user_id == user.id)
+        .order_by(BotSignal.created_at.desc())
+        .limit(40)
+    )
+    notif_res = await db.execute(
+        select(BotNotification)
+        .where(BotNotification.bot_id == bot.id, BotNotification.user_id == user.id)
+        .order_by(BotNotification.created_at.desc())
+        .limit(30)
+    )
+    trades_out: List[Dict[str, Any]] = []
+    if strat_row:
+        t_res = await db.execute(
+            select(Trade)
+            .where(Trade.account_id == bot.account_id, Trade.strategy_tag == strat_row.name)
+            .order_by(Trade.closed_at.desc())
+            .limit(40)
+        )
+        trades_out = [
+            {
+                "id": t.id,
+                "symbol": t.symbol,
+                "side": t.side,
+                "quantity": t.quantity,
+                "entry_price": t.entry_price,
+                "exit_price": t.exit_price,
+                "net_pnl": t.net_pnl,
+                "fees": t.fees,
+                "close_reason": t.close_reason,
+                "closed_at": t.closed_at.isoformat() if t.closed_at else None,
+            }
+            for t in t_res.scalars().all()
+        ]
+    pos_res = await db.execute(select(Position).where(Position.account_id == bot.account_id))
+    bot_syms = set(json.loads(bot.symbols_json or "[]"))
+    open_positions = [
+        {
+            "id": p.id,
+            "symbol": p.symbol,
+            "side": p.side,
+            "quantity": p.quantity,
+            "entry_price": p.entry_price,
+            "stop_loss": p.stop_loss,
+            "take_profit": p.take_profit,
+        }
+        for p in pos_res.scalars().all()
+        if bot.pairs_mode == "ALL_COMPATIBLE" or p.symbol in bot_syms
+    ]
+    return {
+        "bot_id": bot.id,
+        "strategy_approval_status": strat_row.approval_status if strat_row else "UNKNOWN",
+        "approved_version": strat_row.approved_version if strat_row else None,
+        "signals": [
+            {
+                "id": s.id,
+                "symbol": s.symbol,
+                "timeframe": s.timeframe,
+                "side": s.side,
+                "action": s.action,
+                "price": s.price,
+                "stop_loss": s.stop_loss,
+                "take_profit": s.take_profit,
+                "risk_reward": s.risk_reward,
+                "reason_text": s.reason_text,
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+            }
+            for s in sig_res.scalars().all()
+        ],
+        "notifications": [
+            {
+                "id": n.id,
+                "event_type": n.event_type,
+                "title": n.title,
+                "message": n.message,
+                "created_at": n.created_at.isoformat() if n.created_at else None,
+            }
+            for n in notif_res.scalars().all()
+        ],
+        "trades": trades_out,
+        "open_positions": open_positions,
+    }
+
+
 @router.post("/bots/{bot_id}/action")
 async def bot_action(
     bot_id: str,
@@ -1160,7 +1279,17 @@ async def bot_action(
         raise HTTPException(status_code=404, detail="Bot not found")
 
     act = payload.action.lower()
+    strat_row = (await db.execute(select(Strategy).where(Strategy.id == bot.strategy_id))).scalar_one_or_none()
     if act in ("enable", "resume", "start"):
+        if not strat_row:
+            raise HTTPException(status_code=404, detail="Linked strategy not found.")
+        approved_ver = await _get_approved_strategy_version(db, strat_row)
+        if approved_ver is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Only APPROVED, immutable strategy versions can execute. Approve this strategy in Strategy Lab first.",
+            )
+        bot.strategy_version = approved_ver
         bot.status = "ACTIVE"
         bot.halt_reason = None
     elif act == "pause":
@@ -1194,6 +1323,103 @@ async def bot_action(
     await db.refresh(bot)
     strat_row = (await db.execute(select(Strategy).where(Strategy.id == bot.strategy_id))).scalar_one_or_none()
     return _serialize_bot(bot, strat_row.name if strat_row else "")
+
+
+@router.get("/bots/{bot_id}/activity")
+async def get_bot_activity(
+    bot_id: str,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    res = await db.execute(select(TradingBot).where(TradingBot.id == bot_id, TradingBot.user_id == user.id))
+    bot = res.scalar_one_or_none()
+    if not bot:
+        raise HTTPException(status_code=404, detail="Bot not found")
+
+    strat_row = (await db.execute(select(Strategy).where(Strategy.id == bot.strategy_id))).scalar_one_or_none()
+    sig_res = await db.execute(
+        select(BotSignal)
+        .where(BotSignal.bot_id == bot.id, BotSignal.user_id == user.id)
+        .order_by(BotSignal.created_at.desc())
+        .limit(40)
+    )
+    notif_res = await db.execute(
+        select(BotNotification)
+        .where(BotNotification.bot_id == bot.id, BotNotification.user_id == user.id)
+        .order_by(BotNotification.created_at.desc())
+        .limit(30)
+    )
+    trades_out: List[Dict[str, Any]] = []
+    if strat_row:
+        t_res = await db.execute(
+            select(Trade)
+            .where(Trade.account_id == bot.account_id, Trade.strategy_tag == strat_row.name)
+            .order_by(Trade.closed_at.desc())
+            .limit(40)
+        )
+        trades_out = [
+            {
+                "id": t.id,
+                "symbol": t.symbol,
+                "side": t.side,
+                "quantity": t.quantity,
+                "entry_price": t.entry_price,
+                "exit_price": t.exit_price,
+                "net_pnl": t.net_pnl,
+                "fees": t.fees,
+                "close_reason": t.close_reason,
+                "closed_at": t.closed_at.isoformat() if t.closed_at else None,
+            }
+            for t in t_res.scalars().all()
+        ]
+    pos_res = await db.execute(select(Position).where(Position.account_id == bot.account_id))
+    bot_syms = set(json.loads(bot.symbols_json or "[]"))
+    open_positions = [
+        {
+            "id": p.id,
+            "symbol": p.symbol,
+            "side": p.side,
+            "quantity": p.quantity,
+            "entry_price": p.entry_price,
+            "stop_loss": p.stop_loss,
+            "take_profit": p.take_profit,
+        }
+        for p in pos_res.scalars().all()
+        if bot.pairs_mode == "ALL_COMPATIBLE" or p.symbol in bot_syms
+    ]
+    return {
+        "bot_id": bot.id,
+        "strategy_approval_status": strat_row.approval_status if strat_row else "UNKNOWN",
+        "approved_version": strat_row.approved_version if strat_row else None,
+        "signals": [
+            {
+                "id": s.id,
+                "symbol": s.symbol,
+                "timeframe": s.timeframe,
+                "side": s.side,
+                "action": s.action,
+                "price": s.price,
+                "stop_loss": s.stop_loss,
+                "take_profit": s.take_profit,
+                "risk_reward": s.risk_reward,
+                "reason_text": s.reason_text,
+                "created_at": s.created_at.isoformat() if s.created_at else None,
+            }
+            for s in sig_res.scalars().all()
+        ],
+        "notifications": [
+            {
+                "id": n.id,
+                "event_type": n.event_type,
+                "title": n.title,
+                "message": n.message,
+                "created_at": n.created_at.isoformat() if n.created_at else None,
+            }
+            for n in notif_res.scalars().all()
+        ],
+        "trades": trades_out,
+        "open_positions": open_positions,
+    }
 
 
 @router.post("/bots/{bot_id}/scan")

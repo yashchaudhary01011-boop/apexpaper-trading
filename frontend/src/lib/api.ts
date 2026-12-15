@@ -168,6 +168,8 @@ export const api = {
     }),
   scanBot: (botId: string) =>
     request<any>(`/api/apexpilot/bots/${botId}/scan`, { method: "POST" }),
+  getBotActivity: (botId: string) =>
+    request<any>(`/api/apexpilot/bots/${botId}/activity`),
   deleteBot: (botId: string) =>
     request<any>(`/api/apexpilot/bots/${botId}`, { method: "DELETE" }),
   emergencyStopAll: () =>
