@@ -220,13 +220,13 @@ export default function OrderFlowFootprintView({ symbol, timeframe, latestTick }
 
         {/* Live L2 Order Book Liquidity (DOM) */}
         <div className="lg:col-span-4 xl:col-span-3 flex flex-col overflow-hidden bg-[#0b1019]">
-          <div className="px-2.5 py-1.5 border-b border-[#1e293b] flex items-center justify-between text-[11px] font-semibold text-white">
-            <span className="flex items-center gap-1">
+          <div className="px-2.5 py-1.5 border-b border-[#1e293b] flex flex-wrap items-center justify-between gap-1 text-[11px] font-semibold text-white">
+            <span className="flex items-center gap-1 shrink-0">
               <Layers className="w-3.5 h-3.5 text-terminal-accent" />
               L2 Liquidity (DOM)
             </span>
             <span className="text-[10px] font-mono text-[#8492a6]">
-              Bid {book.bid_total} / Ask {book.ask_total}
+              B {Number(book.bid_total || 0).toFixed(2)} / A {Number(book.ask_total || 0).toFixed(2)}
             </span>
           </div>
 
@@ -252,8 +252,12 @@ export default function OrderFlowFootprintView({ symbol, timeframe, latestTick }
 
             {/* Live Mid / Last Price Divider */}
             <div className="my-1 px-2 py-1 rounded bg-[#141b29] border border-[#1e293b] flex items-center justify-between text-[11px]">
-              <span className="text-[#8492a6]">LIVE PRICE</span>
-              <span className="text-white font-bold">{latestTick?.price ?? lastCandle?.close ?? "—"}</span>
+              <span className="text-[#8492a6]">L2 MID / LAST</span>
+              <span className="text-white font-bold">
+                {book.bids?.[0]?.price && book.asks?.[0]?.price
+                  ? ((book.bids[0].price + book.asks[0].price) / 2).toFixed(2)
+                  : latestTick?.price ?? lastCandle?.close ?? "—"}
+              </span>
             </div>
 
             {/* Bids */}
