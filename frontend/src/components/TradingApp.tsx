@@ -12,6 +12,7 @@ import {
   CandlestickChart as ChartIcon,
   FlaskConical,
   HelpCircle,
+  Home,
   Layers,
   ListFilter,
   LogOut,
@@ -26,9 +27,12 @@ import {
   AlertTriangle,
   X,
   ChevronRight,
+  Compass,
+  GraduationCap,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { useAuth } from "@/hooks/useAuth";
+import { useExperienceMode } from "@/hooks/useExperienceMode";
 import { useMarketStream } from "@/hooks/useMarketStream";
 import { useAccountState } from "@/hooks/useAccountState";
 import { useBotEvents } from "@/hooks/useBotEvents";
@@ -50,6 +54,10 @@ import BacktestCenterView from "@/components/v2/BacktestCenterView";
 import BotControlCenterView from "@/components/v2/BotControlCenterView";
 import ApexPilotCopilotView from "@/components/v2/ApexPilotCopilotView";
 import MarketplaceView from "@/components/v2/MarketplaceView";
+import HomeView from "@/components/v2/HomeView";
+import MarketsView from "@/components/v2/MarketsView";
+import MyStrategiesView from "@/components/v2/MyStrategiesView";
+import LearnView from "@/components/v2/LearnView";
 
 type NavTab = V2NavTab | "portfolio" | "beta_admin";
 type MobileTab =
@@ -69,8 +77,9 @@ type MobileTab =
 
 export default function TradingApp() {
   const { user, setUser, authChecked, logout } = useAuth();
+  const { experienceMode, isBeginner, setExperienceMode } = useExperienceMode();
 
-  const [nav, setNav] = useState<NavTab>("terminal");
+  const [nav, setNav] = useState<NavTab>("home");
   const [mobileTab, setMobileTab] = useState<MobileTab>("trade");
   const [orderSheetOpen, setOrderSheetOpen] = useState(false);
   const [orderSheetSide, setOrderSheetSide] = useState<"BUY" | "SELL">("BUY");
@@ -244,51 +253,52 @@ export default function TradingApp() {
     <div className="h-[100dvh] flex flex-col bg-terminal-bg text-terminal-text overflow-hidden">
       {/* Top Status & Navigation Bar */}
       <header className="h-12 pt-safe shrink-0 bg-terminal-panel/95 backdrop-blur-md border-b border-terminal-border px-3 flex items-center justify-between gap-2 z-30">
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onClick={() => setNav("home")}
+            className="flex items-center gap-2 shrink-0"
+          >
             <div className="w-7 h-7 rounded-lg bg-terminal-accent/15 border border-terminal-accent/30 flex items-center justify-center">
               <Activity className="w-4 h-4 text-terminal-accent" />
             </div>
             <span className="font-bold text-sm text-white tracking-tight">ApexPaper</span>
-            <span className="hidden 2xl:inline-block text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-400 font-semibold">
-              SIM
+            <span className="hidden sm:inline-block text-[10px] px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 font-semibold">
+              VIRTUAL MONEY
             </span>
+          </button>
+
+          {/* Beginner / Advanced Experience Mode Switch */}
+          <div className="hidden md:flex items-center bg-terminal-bg border border-terminal-border rounded-lg p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setExperienceMode("beginner")}
+              className={`px-2.5 py-1 rounded-md font-semibold transition ${
+                isBeginner ? "bg-emerald-600 text-white" : "text-terminal-muted hover:text-white"
+              }`}
+            >
+              Beginner
+            </button>
+            <button
+              type="button"
+              onClick={() => setExperienceMode("advanced")}
+              className={`px-2.5 py-1 rounded-md font-semibold transition ${
+                !isBeginner ? "bg-terminal-accent text-white" : "text-terminal-muted hover:text-white"
+              }`}
+            >
+              Advanced
+            </button>
           </div>
 
-          <nav className="hidden lg:flex items-center gap-0.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
-            {[
-              { id: "terminal" as const, label: "Terminal", icon: ChartIcon },
-              { id: "strategy_lab" as const, label: "Strategy Lab", icon: Layers },
-              { id: "backtest" as const, label: "Backtest", icon: FlaskConical },
-              { id: "bots" as const, label: "Bot Control", icon: Bot },
-              { id: "copilot" as const, label: "ApexPilot", icon: Sparkles },
-              { id: "analytics" as const, label: "Analytics", icon: BarChart3 },
-              { id: "journal" as const, label: "Journal", icon: BookOpen },
-              { id: "marketplace" as const, label: "Marketplace", icon: BookMarked },
-              { id: "settings" as const, label: "Settings", icon: Settings },
-              ...(user.is_admin ? [{ id: "beta_admin" as const, label: "Beta Admin", icon: Shield }] : []),
-            ].map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    setShowNotifs(false);
-                    setNav(item.id);
-                    api.trackBetaEvent("feature_used", { feature: item.id });
-                  }}
-                  className={`flex items-center gap-1 px-1.5 2xl:px-2 py-1 rounded-md text-[11px] 2xl:text-xs font-medium whitespace-nowrap transition ${
-                    nav === item.id
-                      ? "bg-[#1b2436] text-white border border-[#334155]"
-                      : "text-terminal-muted hover:text-white"
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+          <button
+            type="button"
+            onClick={() => setNav("learn")}
+            className="hidden md:inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#141b29] hover:bg-[#1b2436] border border-[#1e293b] text-xs text-white"
+            title="Help & Trading Guide"
+          >
+            <HelpCircle className="w-3.5 h-3.5 text-terminal-accent" />
+            <span>Help</span>
+          </button>
         </div>
 
         {/* Global AI Command Bar */}
@@ -744,7 +754,141 @@ export default function TradingApp() {
       </div>
 
       {/* ==================== DESKTOP PRO TERMINAL (lg+) ==================== */}
-      <div className="hidden lg:block flex-1 overflow-hidden">
+      <div className="hidden lg:flex flex-1 overflow-hidden">
+        {/* Clean Beginner-First Left Sidebar */}
+        <aside className="w-52 shrink-0 bg-[#0b0f17] border-r border-terminal-border flex flex-col justify-between p-2.5 overflow-y-auto">
+          <div className="space-y-1">
+            {[
+              { id: "home" as const, label: "Home", icon: Home },
+              { id: "markets" as const, label: "Markets", icon: Compass },
+              { id: "my_strategies" as const, label: "My Strategies", icon: BookMarked },
+              { id: "strategy_lab" as const, label: "Strategy Builder", icon: Layers },
+              { id: "backtest" as const, label: "Backtesting", icon: FlaskConical },
+              { id: "terminal" as const, label: "Paper Trading", icon: ChartIcon },
+              { id: "bots" as const, label: "My Bots", icon: Bot },
+              { id: "portfolio" as const, label: "Portfolio", icon: Wallet },
+              { id: "analytics" as const, label: "Performance", icon: BarChart3 },
+              { id: "learn" as const, label: "Learn", icon: GraduationCap },
+              { id: "settings" as const, label: "Settings", icon: Settings },
+            ].map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    setShowNotifs(false);
+                    setNav(item.id);
+                    api.trackBetaEvent("feature_used", { feature: item.id });
+                  }}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition ${
+                    nav === item.id
+                      ? "bg-terminal-accent/20 text-white border border-terminal-accent/40 font-semibold"
+                      : "text-terminal-muted hover:text-white hover:bg-[#141b29]"
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+
+            <div className="pt-2 mt-2 border-t border-terminal-border/60 space-y-1">
+              <button
+                type="button"
+                onClick={() => setNav("copilot")}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition ${
+                  nav === "copilot"
+                    ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-semibold"
+                    : "text-terminal-muted hover:text-white hover:bg-[#141b29]"
+                }`}
+              >
+                <Sparkles className="w-4 h-4 shrink-0 text-emerald-400" />
+                <span>AI Copilot</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setNav("journal")}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition ${
+                  nav === "journal"
+                    ? "bg-terminal-accent/20 text-white border border-terminal-accent/40 font-semibold"
+                    : "text-terminal-muted hover:text-white hover:bg-[#141b29]"
+                }`}
+              >
+                <BookOpen className="w-4 h-4 shrink-0" />
+                <span>Trade Journal</span>
+              </button>
+              {user.is_admin && (
+                <button
+                  type="button"
+                  onClick={() => setNav("beta_admin")}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs font-medium transition ${
+                    nav === "beta_admin"
+                      ? "bg-terminal-accent/20 text-white border border-terminal-accent/40 font-semibold"
+                      : "text-terminal-muted hover:text-white hover:bg-[#141b29]"
+                  }`}
+                >
+                  <Shield className="w-4 h-4 shrink-0" />
+                  <span>Beta Admin</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="pt-2 border-t border-terminal-border/60 space-y-1.5">
+            <button
+              type="button"
+              onClick={() => setShowOnboarding(true)}
+              className="w-full flex items-center gap-2 px-3 py-2 rounded-lg bg-[#141b29] hover:bg-[#1b2436] border border-[#1e293b] text-xs text-white"
+            >
+              <HelpCircle className="w-4 h-4 text-terminal-accent" />
+              <span>Welcome Guide</span>
+            </button>
+          </div>
+        </aside>
+
+        <div className="flex-1 overflow-hidden">
+          {nav === "home" && (
+            <HomeView
+              activeAccount={liveAccount || activeAccount}
+              liveEquity={liveEquity}
+              dailyPnl={liveAccount?.daily_pnl ?? 0}
+              positions={livePositions}
+              instruments={instruments}
+              ticks={ticks}
+              isBeginner={isBeginner}
+              onNavigate={(t) => setNav(t === "backtesting" ? "backtest" : t === "strategy_builder" ? "strategy_lab" : (t as NavTab))}
+              onSelectSymbolAndTrade={(sym) => {
+                setSelectedSymbol(sym);
+                setNav("terminal");
+              }}
+            />
+          )}
+
+          {nav === "markets" && (
+            <MarketsView
+              instruments={instruments}
+              ticks={ticks}
+              onSelectSymbolAndTrade={(sym) => {
+                setSelectedSymbol(sym);
+                setNav("terminal");
+              }}
+            />
+          )}
+
+          {nav === "my_strategies" && (
+            <MyStrategiesView
+              onOpenBuilder={() => setNav("strategy_lab")}
+              onOpenBacktest={() => setNav("backtest")}
+            />
+          )}
+
+          {nav === "learn" && (
+            <LearnView
+              onRestartTour={() => setShowOnboarding(true)}
+              onNavigate={(t) => setNav(t as NavTab)}
+            />
+          )}
         {nav === "terminal" && selectedInstrument && activeAccount && (
           <div className="h-full grid grid-cols-12 gap-2 p-2">
             {/* Left Watchlist */}
@@ -798,15 +942,17 @@ export default function TradingApp() {
           <StrategyLabView
             instruments={instruments}
             initialPrompt={prefillPrompt}
+            isBeginner={isBeginner}
             onSendToBacktest={() => setNav("backtest")}
           />
         )}
 
-        {nav === "backtest" && <BacktestCenterView instruments={instruments} />}
+        {nav === "backtest" && <BacktestCenterView instruments={instruments} isBeginner={isBeginner} />}
 
         {nav === "bots" && activeAccount && (
           <BotControlCenterView
             activeAccount={liveAccount || activeAccount}
+            isBeginner={isBeginner}
             onSelectSymbolAndOpenChart={(sym) => {
               setSelectedSymbol(sym);
               setNav("terminal");
@@ -842,6 +988,7 @@ export default function TradingApp() {
         )}
 
         {nav === "beta_admin" && user.is_admin && <BetaAdminView />}
+        </div>
       </div>
       </main>
 

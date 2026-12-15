@@ -24,13 +24,14 @@ import RiskDashboardView from "@/components/v2/RiskDashboardView";
 
 interface Props {
   activeAccount: TradingAccount;
+  isBeginner?: boolean;
   onSelectSymbolAndOpenChart: (symbol: string) => void;
 }
 
 const BOT_TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
 const DEFAULT_SYMBOLS = ["BTC-USD", "ETH-USD", "SOL-USD", "NIFTY50", "GOLD-MCX", "EUR-USD"];
 
-export default function BotControlCenterView({ activeAccount, onSelectSymbolAndOpenChart }: Props) {
+export default function BotControlCenterView({ activeAccount, isBeginner = false, onSelectSymbolAndOpenChart }: Props) {
   const [bots, setBots] = useState<any[]>([]);
   const [signals, setSignals] = useState<any[]>([]);
   const [strategies, setStrategies] = useState<any[]>([]);
@@ -260,6 +261,9 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
   };
 
   const handleDeleteBot = async (bot: any) => {
+    if (typeof window !== "undefined" && !window.confirm(`Delete bot "${bot.name}"? This cannot be undone.`)) {
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -276,6 +280,9 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
   };
 
   const handleEmergencyStopAll = async () => {
+    if (typeof window !== "undefined" && !window.confirm("Stop ALL running paper trading bots immediately?")) {
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -583,7 +590,7 @@ export default function BotControlCenterView({ activeAccount, onSelectSymbolAndO
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-white">{b.name}</span>
                         <StatusBadge
-                          label={b.status}
+                          label={b.status === "ACTIVE" ? "Running" : b.status === "PAUSED" ? "Paused" : b.status === "HALTED" ? "Error / Halted" : "Stopped"}
                           tone={b.status === "ACTIVE" ? "bull" : b.status === "PAUSED" ? "warn" : "bear"}
                         />
                         <StatusBadge label="PAPER_TRADING" tone="accent" />

@@ -6,6 +6,9 @@ import { api } from "@/lib/api";
 import { Instrument } from "@/types/trading";
 
 export type V2NavTab =
+  | "home"
+  | "markets"
+  | "my_strategies"
   | "terminal"
   | "strategy_lab"
   | "backtest"
@@ -14,6 +17,7 @@ export type V2NavTab =
   | "analytics"
   | "journal"
   | "marketplace"
+  | "learn"
   | "settings";
 
 interface Props {

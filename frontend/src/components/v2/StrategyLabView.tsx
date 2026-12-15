@@ -27,6 +27,7 @@ type LabMode = "visual" | "indicator" | "ai" | "code";
 interface Props {
   instruments: Instrument[];
   initialPrompt?: string;
+  isBeginner?: boolean;
   onStrategySaved?: () => void;
   onSendToBacktest?: () => void;
 }
@@ -34,6 +35,7 @@ interface Props {
 export default function StrategyLabView({
   instruments,
   initialPrompt,
+  isBeginner = false,
   onStrategySaved,
   onSendToBacktest,
 }: Props) {
@@ -317,17 +319,21 @@ export default function StrategyLabView({
   const modes: { id: LabMode; label: string; icon: React.ReactNode; supported: boolean }[] = [
     { id: "visual", label: "Visual Builder", icon: <Workflow className="w-3.5 h-3.5" />, supported: true },
     { id: "indicator", label: "Indicator Builder", icon: <Sliders className="w-3.5 h-3.5" />, supported: true },
-    { id: "ai", label: "AI Architect", icon: <Sparkles className="w-3.5 h-3.5" />, supported: true },
-    { id: "code", label: "Code Lab", icon: <Code2 className="w-3.5 h-3.5" />, supported: true },
+    { id: "ai", label: isBeginner ? "AI Helper" : "AI Architect", icon: <Sparkles className="w-3.5 h-3.5" />, supported: true },
+    { id: "code", label: isBeginner ? "Code Lab (Advanced)" : "Code Lab", icon: <Code2 className="w-3.5 h-3.5" />, supported: true },
   ];
 
   return (
     <div className="p-4 h-full overflow-y-auto space-y-4">
       <SurfaceCard>
         <SectionHeader
-          title="Strategy Lab — Visual, Indicator & AI Builder"
-          subtitle="Single-source Strategy DSL v2.0 compiler, deterministic validator, versioning & approval"
-          badge={<StatusBadge label="PAPER_TRADING ONLY" tone="accent" />}
+          title={isBeginner ? "Strategy Builder — Create Your Trading Rules" : "Strategy Lab — Visual, Indicator & AI Builder"}
+          subtitle={
+            isBeginner
+              ? "Pick when to BUY, when to SELL, and set your Stop-Loss protection — tested with virtual money only."
+              : "Single-source Strategy DSL v2.0 compiler, deterministic validator, versioning & approval"
+          }
+          badge={<StatusBadge label="VIRTUAL MONEY ONLY" tone="accent" />}
           right={
             <div className="flex flex-wrap items-center gap-1.5">
               <select

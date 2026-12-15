@@ -20,9 +20,10 @@ type BtTab = "overview" | "trades" | "walkforward" | "montecarlo" | "regimes";
 
 interface Props {
   instruments: Instrument[];
+  isBeginner?: boolean;
 }
 
-export default function BacktestCenterView({ instruments }: Props) {
+export default function BacktestCenterView({ instruments, isBeginner = false }: Props) {
   const [tab, setTab] = useState<BtTab>("overview");
   const [strategies, setStrategies] = useState<any[]>([]);
   const [history, setHistory] = useState<any[]>([]);
@@ -254,8 +255,12 @@ export default function BacktestCenterView({ instruments }: Props) {
     <div className="p-4 h-full overflow-y-auto space-y-4">
       <SurfaceCard>
         <SectionHeader
-          title="Backtest Center — Quantitative Research & Validation"
-          subtitle="Real historical candles, causal HTF/walk-forward, Monte Carlo, sensitivity & market regimes"
+          title={isBeginner ? "Backtesting — Test My Strategy on Past Data" : "Backtest Center — Quantitative Research & Validation"}
+          subtitle={
+            isBeginner
+              ? "See how your strategy performed on real past market prices. Note: Past results do not guarantee future profits."
+              : "Real historical candles, causal HTF/walk-forward, Monte Carlo, sensitivity & market regimes"
+          }
           right={
             <div className="flex flex-wrap items-center gap-2">
               {history.length > 0 && (
@@ -294,7 +299,7 @@ export default function BacktestCenterView({ instruments }: Props) {
                 className="px-4 py-1.5 rounded-lg bg-terminal-accent hover:bg-blue-600 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1.5"
               >
                 <Play className="w-3.5 h-3.5" />
-                {running ? (activeJobId ? "Queued / Running..." : "Running...") : "Run Backtest"}
+                {running ? (activeJobId ? "Testing..." : "Testing...") : isBeginner ? "Test My Strategy" : "Run Backtest"}
               </button>
               {(running || result?.status === "QUEUED" || result?.status === "RUNNING") && (
                 <button
