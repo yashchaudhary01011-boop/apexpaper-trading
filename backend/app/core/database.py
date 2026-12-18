@@ -13,7 +13,7 @@ elif db_url.startswith("postgresql://"):
     db_url = db_url.replace("postgresql://", "postgresql+asyncpg://", 1)
 
 is_sqlite = db_url.startswith("sqlite")
-connect_args = {"check_same_thread": False} if is_sqlite else {}
+connect_args = {"check_same_thread": False, "timeout": 30} if is_sqlite else {}
 engine_kwargs = (
     {"connect_args": connect_args}
     if is_sqlite
@@ -55,6 +55,9 @@ async def init_db() -> None:
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
         if settings.DATABASE_URL.startswith("sqlite"):
+            await conn.execute(text("PRAGMA journal_mode=WAL"))
+            await conn.execute(text("PRAGMA synchronous=NORMAL"))
+            await conn.execute(text("PRAGMA busy_timeout=5000"))
             res = await conn.execute(text("PRAGMA table_info(orders)"))
             cols = {row[1] for row in res.fetchall()}
             if "is_triggered" not in cols:
@@ -149,3 +152,21 @@ async def init_db() -> None:
                 "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS analytics_json TEXT",
             ):
                 await conn.execute(text(stmt))
+
+        # Idempotent performance indexes for hot queries (SQLite & PostgreSQL)
+        for idx_stmt in (
+            "CREATE INDEX IF NOT EXISTS ix_orders_symbol_status ON orders (symbol, status)",
+            "CREATE INDEX IF NOT EXISTS ix_orders_account_status_created ON orders (account_id, status, created_at)",
+            "CREATE INDEX IF NOT EXISTS ix_orders_account_client_id ON orders (account_id, client_order_id)",
+            "CREATE INDEX IF NOT EXISTS ix_positions_account_symbol ON positions (account_id, symbol)",
+            "CREATE INDEX IF NOT EXISTS ix_trades_account_closed ON trades (account_id, closed_at)",
+            "CREATE INDEX IF NOT EXISTS ix_trades_account_strat_closed ON trades (account_id, strategy_tag, closed_at)",
+            "CREATE INDEX IF NOT EXISTS ix_apexpilot_strategies_user_updated ON apexpilot_strategies (user_id, updated_at)",
+            "CREATE INDEX IF NOT EXISTS ix_apexpilot_strat_versions_strat_ver ON apexpilot_strategy_versions (strategy_id, version)",
+            "CREATE INDEX IF NOT EXISTS ix_apexpilot_backtests_user_created ON apexpilot_backtests (user_id, created_at)",
+            "CREATE INDEX IF NOT EXISTS ix_apexpilot_bots_user_account ON apexpilot_bots (user_id, account_id)",
+            "CREATE INDEX IF NOT EXISTS ix_apexpilot_bot_notifs_bot ON apexpilot_bot_notifications (bot_id)",
+            "CREATE INDEX IF NOT EXISTS ix_apexpilot_bot_notifs_user_dedup ON apexpilot_bot_notifications (user_id, dedup_key)",
+            "CREATE INDEX IF NOT EXISTS ix_beta_sessions_active_hb ON beta_user_sessions (is_active, last_heartbeat_at)",
+        ):
+            await conn.execute(text(idx_stmt))

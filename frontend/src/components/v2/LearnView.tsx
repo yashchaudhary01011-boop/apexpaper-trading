@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { BookOpen, Compass, HelpCircle, PlayCircle, ShieldCheck, Sparkles } from "lucide-react";
+import { Compass, HelpCircle, PlayCircle, ShieldCheck, Sparkles } from "lucide-react";
 import { SectionHeader, StatusBadge, SurfaceCard } from "@/components/ui/SurfaceCard";
 
 interface Props {

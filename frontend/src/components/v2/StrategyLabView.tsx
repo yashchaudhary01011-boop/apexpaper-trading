@@ -14,13 +14,17 @@ import {
   FlaskConical,
   RefreshCw,
 } from "lucide-react";
+import dynamic from "next/dynamic";
 import { api } from "@/lib/api";
 import { Instrument } from "@/types/trading";
 import { PlannedBadge, SectionHeader, StatusBadge, SurfaceCard } from "@/components/ui/SurfaceCard";
-import VisualStrategyCanvas from "@/components/v2/visual/VisualStrategyCanvas";
 import { createDefaultVisualGraph, VisualGraph } from "@/components/v2/visual/graphTypes";
-import IndicatorBuilderPanel, { IndicatorBuilderState } from "@/components/v2/visual/IndicatorBuilderPanel";
-import CodeLabEditor, { DEFAULT_CODE_LAB_TEMPLATE } from "@/components/v2/CodeLabEditor";
+import type { IndicatorBuilderState } from "@/components/v2/visual/IndicatorBuilderPanel";
+import { DEFAULT_CODE_LAB_TEMPLATE } from "@/components/v2/CodeLabEditor";
+
+const VisualStrategyCanvas = dynamic(() => import("@/components/v2/visual/VisualStrategyCanvas"), { ssr: false });
+const IndicatorBuilderPanel = dynamic(() => import("@/components/v2/visual/IndicatorBuilderPanel"), { ssr: false });
+const CodeLabEditor = dynamic(() => import("@/components/v2/CodeLabEditor"), { ssr: false });
 
 type LabMode = "visual" | "indicator" | "ai" | "code";
 

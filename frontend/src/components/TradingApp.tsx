@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import {
   Activity,
@@ -37,27 +38,39 @@ import { useMarketStream } from "@/hooks/useMarketStream";
 import { useAccountState } from "@/hooks/useAccountState";
 import { useBotEvents } from "@/hooks/useBotEvents";
 import AuthScreen from "@/components/AuthScreen";
-import Watchlist from "@/components/Watchlist";
-import CandlestickChart from "@/components/CandlestickChart";
-import OrderPanel from "@/components/OrderPanel";
-import PositionsOrdersPanel from "@/components/PositionsOrdersPanel";
-import AnalyticsView from "@/components/AnalyticsView";
-import JournalView from "@/components/JournalView";
-import PortfolioView from "@/components/PortfolioView";
-import SettingsView from "@/components/SettingsView";
-import OnboardingTour from "@/components/OnboardingTour";
-import FeedbackModal from "@/components/FeedbackModal";
-import BetaAdminView from "@/components/BetaAdminView";
 import GlobalCommandBar, { V2NavTab } from "@/components/ui/GlobalCommandBar";
-import StrategyLabView from "@/components/v2/StrategyLabView";
-import BacktestCenterView from "@/components/v2/BacktestCenterView";
-import BotControlCenterView from "@/components/v2/BotControlCenterView";
-import ApexPilotCopilotView from "@/components/v2/ApexPilotCopilotView";
-import MarketplaceView from "@/components/v2/MarketplaceView";
 import HomeView from "@/components/v2/HomeView";
-import MarketsView from "@/components/v2/MarketsView";
-import MyStrategiesView from "@/components/v2/MyStrategiesView";
-import LearnView from "@/components/v2/LearnView";
+
+function ViewLoader() {
+  return (
+    <div className="flex-1 flex items-center justify-center p-8 text-xs text-slate-400">
+      <div className="flex items-center gap-2">
+        <div className="w-3.5 h-3.5 rounded-full border-2 border-emerald-500 border-t-transparent animate-spin" />
+        <span>Loading workspace...</span>
+      </div>
+    </div>
+  );
+}
+
+const Watchlist = dynamic(() => import("@/components/Watchlist"), { loading: ViewLoader });
+const CandlestickChart = dynamic(() => import("@/components/CandlestickChart"), { ssr: false, loading: ViewLoader });
+const OrderPanel = dynamic(() => import("@/components/OrderPanel"), { loading: ViewLoader });
+const PositionsOrdersPanel = dynamic(() => import("@/components/PositionsOrdersPanel"), { loading: ViewLoader });
+const AnalyticsView = dynamic(() => import("@/components/AnalyticsView"), { loading: ViewLoader });
+const JournalView = dynamic(() => import("@/components/JournalView"), { loading: ViewLoader });
+const PortfolioView = dynamic(() => import("@/components/PortfolioView"), { loading: ViewLoader });
+const SettingsView = dynamic(() => import("@/components/SettingsView"), { loading: ViewLoader });
+const OnboardingTour = dynamic(() => import("@/components/OnboardingTour"), { ssr: false });
+const FeedbackModal = dynamic(() => import("@/components/FeedbackModal"), { ssr: false });
+const BetaAdminView = dynamic(() => import("@/components/BetaAdminView"), { loading: ViewLoader });
+const StrategyLabView = dynamic(() => import("@/components/v2/StrategyLabView"), { ssr: false, loading: ViewLoader });
+const BacktestCenterView = dynamic(() => import("@/components/v2/BacktestCenterView"), { loading: ViewLoader });
+const BotControlCenterView = dynamic(() => import("@/components/v2/BotControlCenterView"), { loading: ViewLoader });
+const ApexPilotCopilotView = dynamic(() => import("@/components/v2/ApexPilotCopilotView"), { loading: ViewLoader });
+const MarketplaceView = dynamic(() => import("@/components/v2/MarketplaceView"), { loading: ViewLoader });
+const MarketsView = dynamic(() => import("@/components/v2/MarketsView"), { loading: ViewLoader });
+const MyStrategiesView = dynamic(() => import("@/components/v2/MyStrategiesView"), { loading: ViewLoader });
+const LearnView = dynamic(() => import("@/components/v2/LearnView"), { loading: ViewLoader });
 
 type NavTab = V2NavTab | "portfolio" | "beta_admin";
 type MobileTab =
@@ -170,7 +183,10 @@ export default function TradingApp() {
     }
   }, [user, activeAccountId, refreshAccountData]);
 
-  // Active-engagement session heartbeat
+  const navPageRef = useRef(`${nav}/${mobileTab}`);
+  navPageRef.current = `${nav}/${mobileTab}`;
+
+  // Active-engagement session heartbeat (stable across tab switches)
   useEffect(() => {
     if (!user) return;
     let lastInteraction = Date.now();
@@ -186,7 +202,7 @@ export default function TradingApp() {
       if (!engaged && action !== "session_started") return;
       api.sendSessionHeartbeat({
         session_key: sessionKey,
-        current_page: `${nav}/${mobileTab}`,
+        current_page: navPageRef.current,
         last_action: action,
         device: `${window.innerWidth}x${window.innerHeight}`,
       });
@@ -198,21 +214,24 @@ export default function TradingApp() {
       window.removeEventListener("pointerdown", onEngage);
       window.removeEventListener("keydown", onEngage);
     };
-  }, [user, nav, mobileTab]);
+  }, [user]);
 
   const selectedInstrument = useMemo(
     () => instruments.find((i) => i.symbol === selectedSymbol) || instruments[0] || null,
     [instruments, selectedSymbol]
   );
 
-  const fxRateToUsd = (symbol: string) => {
-    const inst = instruments.find((i) => i.symbol === symbol);
-    const qc = inst?.quote_asset || "USD";
-    if (qc === "USD") return 1;
-    if (qc === "INR") return 1 / (ticks["USD-INR"]?.price || 84.55);
-    if (qc === "JPY") return 1 / (ticks["USD-JPY"]?.price || 150.4);
-    return 1;
-  };
+  const fxRateToUsd = useCallback(
+    (symbol: string) => {
+      const inst = instruments.find((i) => i.symbol === symbol);
+      const qc = inst?.quote_asset || "USD";
+      if (qc === "USD") return 1;
+      if (qc === "INR") return 1 / (ticks["USD-INR"]?.price || 84.55);
+      if (qc === "JPY") return 1 / (ticks["USD-JPY"]?.price || 150.4);
+      return 1;
+    },
+    [instruments, ticks]
+  );
 
   const liveEquity = liveAccount?.equity ?? 0;
 
@@ -564,11 +583,7 @@ export default function TradingApp() {
                 instrument={selectedInstrument}
                 latestTick={activeTick}
                 activePosition={activePositionForChart}
-                pendingOrders={orders.filter(
-                  (o) =>
-                    o.symbol === selectedSymbol &&
-                    (o.status === "PENDING" || o.status === "PARTIALLY_FILLED")
-                )}
+                pendingOrders={pendingOrdersForChart}
                 botSignals={botSignals}
                 hideSymbolHeader={true}
               />

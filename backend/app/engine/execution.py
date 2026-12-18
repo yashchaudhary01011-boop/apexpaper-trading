@@ -635,7 +635,7 @@ class ExecutionEngine:
                                     if account:
                                         executed.add(idx)
                                         pos.executed_tp_indices_json = json.dumps(sorted(executed))
-                                        await self.close_position(db, account, pos, quantity=close_qty, reason=f"TAKE_PROFIT_{idx + 1}")
+                                        await self.close_position(db, account, pos, close_quantity=close_qty, reason=f"TAKE_PROFIT_{idx + 1}")
                                         touched_accounts.add(account.id)
                                         break
 

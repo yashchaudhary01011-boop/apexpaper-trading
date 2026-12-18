@@ -525,20 +525,24 @@ async def run_backtest(
     max_ts: Optional[int] = None
 
     for sym in symbols:
-        candles, data_source = await _get_backtest_candles(sym, timeframe, lookback_days)
-        if not primary_candles and candles:
-            primary_candles = candles
         htf_rules = config.get("htf_rules") or []
         htf_tf = config.get("higher_timeframe_filter")
         htf_tfs = list({r.get("timeframe") for r in htf_rules if r.get("timeframe")}) if htf_rules else ([htf_tf] if htf_tf else [])
+        fetch_tasks = [_get_backtest_candles(sym, timeframe, lookback_days)]
+        for tf_i in htf_tfs:
+            fetch_tasks.append(_get_backtest_candles(sym, tf_i, lookback_days))
+        fetched = await asyncio.gather(*fetch_tasks)
+        candles, data_source = fetched[0]
+        if not primary_candles and candles:
+            primary_candles = candles
         htf_candles: Optional[Any] = None
         if len(htf_tfs) > 1:
             htf_candles = {
-                tf_i: (await _get_backtest_candles(sym, tf_i, lookback_days))[0]
-                for tf_i in htf_tfs
+                tf_i: fetched[idx + 1][0]
+                for idx, tf_i in enumerate(htf_tfs)
             }
         elif len(htf_tfs) == 1:
-            htf_candles, _ = await _get_backtest_candles(sym, htf_tfs[0], lookback_days)
+            htf_candles = fetched[1][0]
         total_bars += len(candles)
         data_sources.append(data_source)
         if candles:

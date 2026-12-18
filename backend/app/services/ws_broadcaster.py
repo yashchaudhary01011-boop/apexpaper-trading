@@ -54,17 +54,24 @@ class WebSocketBroadcaster:
                 if (not admin_only or ws in self._admins) and (user_id is None or uid == user_id)
             ]
 
-        dead: list[WebSocket] = []
-        for ws in targets:
+        if not targets:
+            return
+
+        async def _send_one(ws: WebSocket) -> Optional[WebSocket]:
             try:
-                await ws.send_text(message)
+                await asyncio.wait_for(ws.send_text(message), timeout=2.0)
+                return None
             except Exception:
-                dead.append(ws)
+                return ws
+
+        results = await asyncio.gather(*(_send_one(ws) for ws in targets))
+        dead = [ws for ws in results if ws is not None]
 
         if dead:
             async with self._lock:
                 for ws in dead:
                     self._connections.pop(ws, None)
+                    self._admins.discard(ws)
 
 
 ws_broadcaster = WebSocketBroadcaster()

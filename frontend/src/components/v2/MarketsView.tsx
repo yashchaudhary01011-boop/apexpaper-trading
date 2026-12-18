@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Search } from "lucide-react";
 import { Instrument, MarketTick } from "@/types/trading";
-import { HelpTooltip } from "@/components/ui/BeginnerUI";
 import { SectionHeader, StatusBadge, SurfaceCard } from "@/components/ui/SurfaceCard";
 
 interface Props {

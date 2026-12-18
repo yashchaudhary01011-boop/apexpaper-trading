@@ -37,8 +37,17 @@ import {
   calcSMA,
   calcVWAP,
 } from "@/lib/indicators";
+import dynamic from "next/dynamic";
 import ChartDrawingLayer, { DrawingItem, DrawingTool } from "@/components/ChartDrawingLayer";
-import OrderFlowFootprintView from "@/components/OrderFlowFootprintView";
+
+const OrderFlowFootprintView = dynamic(() => import("@/components/OrderFlowFootprintView"), {
+  ssr: false,
+  loading: () => (
+    <div className="flex-1 flex items-center justify-center bg-[#090d14] text-xs text-[#8492a6]">
+      Loading Footprint &amp; Order Book...
+    </div>
+  ),
+});
 
 const TIMEFRAMES = ["1m", "5m", "15m", "1h", "4h", "1d"] as const;
 const TF_SECONDS: Record<string, number> = {
@@ -115,6 +124,7 @@ export default function CandlestickChart({
   const [chartReady, setChartReady] = useState(false);
   const [candlesVersion, setCandlesVersion] = useState(0);
   const [loading, setLoading] = useState<boolean>(true);
+  const lastLegendTickAtRef = useRef<number>(0);
   const [legend, setLegend] = useState<{
     o: number;
     h: number;
@@ -482,14 +492,15 @@ export default function CandlestickChart({
         }
       }
     };
-    chartRef.current?.timeScale().subscribeVisibleLogicalRangeChange(syncMainToOsc);
+    const mainChart = chartRef.current;
+    mainChart?.timeScale().subscribeVisibleLogicalRangeChange(syncMainToOsc);
 
     return () => {
-      chartRef.current?.timeScale().unsubscribeVisibleLogicalRangeChange(syncMainToOsc);
+      mainChart?.timeScale().unsubscribeVisibleLogicalRangeChange(syncMainToOsc);
       oscChart.remove();
       oscChartRef.current = null;
     };
-  }, [indicators.oscillator, instrument.symbol, timeframe, candlesVersion]);
+  }, [indicators.oscillator, instrument.symbol, timeframe, candlesVersion, chartType]);
 
   // Update live candle & Bid/Ask lines on every incoming tick
   useEffect(() => {
@@ -520,7 +531,11 @@ export default function CandlestickChart({
       } else {
         mainSeriesRef.current.update({ time: bucket, value: latestTick.price });
       }
-      setLegend({ o: next.open, h: next.high, l: next.low, c: next.close });
+      const nowMs = Date.now();
+      if (nowMs - lastLegendTickAtRef.current >= 150) {
+        lastLegendTickAtRef.current = nowMs;
+        setLegend({ o: next.open, h: next.high, l: next.low, c: next.close });
+      }
     } else if (Number(bucket) === Number(prev.time)) {
       const updated: CandlestickData<Time> = {
         time: bucket,
@@ -535,33 +550,46 @@ export default function CandlestickChart({
       } else {
         mainSeriesRef.current.update({ time: bucket, value: latestTick.price });
       }
-      setLegend({ o: updated.open, h: updated.high, l: updated.low, c: updated.close });
+      const nowMs = Date.now();
+      if (nowMs - lastLegendTickAtRef.current >= 150) {
+        lastLegendTickAtRef.current = nowMs;
+        setLegend({ o: updated.open, h: updated.high, l: updated.low, c: updated.close });
+      }
     }
 
-    // Update Bid / Ask price lines
-    for (const l of bidAskLinesRef.current) {
-      mainSeriesRef.current.removePriceLine(l);
-    }
-    bidAskLinesRef.current = [];
+    // Update Bid / Ask price lines in place without remove+create churn
     if (showBidAsk && latestTick.bid > 0 && latestTick.ask > 0) {
-      bidAskLinesRef.current.push(
-        mainSeriesRef.current.createPriceLine({
-          price: latestTick.ask,
-          color: "rgba(16, 185, 129, 0.55)",
-          lineWidth: 1,
-          lineStyle: 3,
-          axisLabelVisible: false,
-          title: "Ask",
-        }),
-        mainSeriesRef.current.createPriceLine({
-          price: latestTick.bid,
-          color: "rgba(239, 68, 68, 0.55)",
-          lineWidth: 1,
-          lineStyle: 3,
-          axisLabelVisible: false,
-          title: "Bid",
-        })
-      );
+      if (bidAskLinesRef.current.length === 2) {
+        bidAskLinesRef.current[0].applyOptions({ price: latestTick.ask });
+        bidAskLinesRef.current[1].applyOptions({ price: latestTick.bid });
+      } else {
+        for (const l of bidAskLinesRef.current) {
+          mainSeriesRef.current.removePriceLine(l);
+        }
+        bidAskLinesRef.current = [
+          mainSeriesRef.current.createPriceLine({
+            price: latestTick.ask,
+            color: "rgba(16, 185, 129, 0.55)",
+            lineWidth: 1,
+            lineStyle: 3,
+            axisLabelVisible: false,
+            title: "Ask",
+          }),
+          mainSeriesRef.current.createPriceLine({
+            price: latestTick.bid,
+            color: "rgba(239, 68, 68, 0.55)",
+            lineWidth: 1,
+            lineStyle: 3,
+            axisLabelVisible: false,
+            title: "Bid",
+          }),
+        ];
+      }
+    } else if (bidAskLinesRef.current.length > 0) {
+      for (const l of bidAskLinesRef.current) {
+        mainSeriesRef.current.removePriceLine(l);
+      }
+      bidAskLinesRef.current = [];
     }
   }, [latestTick, instrument.symbol, timeframe, chartType, showBidAsk]);
 

@@ -3,20 +3,14 @@
 import React, { useEffect, useState } from "react";
 import {
   ArrowRight,
-  Bot,
   CandlestickChart,
   CheckCircle2,
   Circle,
-  Compass,
-  FlaskConical,
   Layers,
   Sparkles,
-  TrendingUp,
-  Wallet,
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { Instrument, MarketTick, Position, TradingAccount } from "@/types/trading";
-import { HelpTooltip } from "@/components/ui/BeginnerUI";
 import { SectionHeader, StatTile, StatusBadge, SurfaceCard } from "@/components/ui/SurfaceCard";
 
 interface Props {

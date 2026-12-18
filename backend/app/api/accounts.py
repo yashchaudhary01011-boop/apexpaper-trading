@@ -17,9 +17,7 @@ from app.schemas.account import AccountCreate, AccountReset, AccountResponse, Ac
 router = APIRouter(prefix="/api/accounts", tags=["accounts"])
 
 
-async def _serialize_account(db: AsyncSession, acc: TradingAccount) -> AccountResponse:
-    pos_res = await db.execute(select(Position).where(Position.account_id == acc.id))
-    positions = list(pos_res.scalars().all())
+def _serialize_account_with_positions(acc: TradingAccount, positions: List[Position]) -> AccountResponse:
     m = compute_account_metrics(acc, positions, market_data_manager.latest_ticks)
     return AccountResponse(
         id=acc.id,
@@ -48,13 +46,25 @@ async def _serialize_account(db: AsyncSession, acc: TradingAccount) -> AccountRe
     )
 
 
+async def _serialize_account(db: AsyncSession, acc: TradingAccount) -> AccountResponse:
+    pos_res = await db.execute(select(Position).where(Position.account_id == acc.id))
+    return _serialize_account_with_positions(acc, list(pos_res.scalars().all()))
+
+
 @router.get("", response_model=List[AccountResponse])
 async def list_accounts(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     res = await db.execute(
         select(TradingAccount).where(TradingAccount.user_id == user.id).order_by(TradingAccount.created_at)
     )
     accounts = list(res.scalars().all())
-    return [await _serialize_account(db, a) for a in accounts]
+    if not accounts:
+        return []
+    acc_ids = [a.id for a in accounts]
+    pos_res = await db.execute(select(Position).where(Position.account_id.in_(acc_ids)))
+    pos_by_acc: dict[str, List[Position]] = {aid: [] for aid in acc_ids}
+    for p in pos_res.scalars().all():
+        pos_by_acc.setdefault(p.account_id, []).append(p)
+    return [_serialize_account_with_positions(a, pos_by_acc.get(a.id, [])) for a in accounts]
 
 
 @router.post("", response_model=AccountResponse)

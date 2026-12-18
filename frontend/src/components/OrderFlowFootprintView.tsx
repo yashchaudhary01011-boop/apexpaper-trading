@@ -16,19 +16,33 @@ export default function OrderFlowFootprintView({ symbol, timeframe, latestTick }
   const [loading, setLoading] = useState(true);
   const [stepMultiplier, setStepMultiplier] = useState<number>(1);
   const [error, setError] = useState<string | null>(null);
+  const reqSeqRef = React.useRef(0);
+  const dataRef = React.useRef<any>(null);
+  dataRef.current = data;
 
   const fetchOrderFlow = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     try {
-      const baseStep = data?.step && stepMultiplier === 1 ? undefined : data?.step ? (data.step / (data._mult || 1)) * stepMultiplier : undefined;
+      const current = dataRef.current;
+      const baseStep =
+        current?.step && stepMultiplier === 1
+          ? undefined
+          : current?.step
+            ? (current.step / (current._mult || 1)) * stepMultiplier
+            : undefined;
       const res = await api.getOrderFlow(symbol, timeframe, baseStep, 10);
+      if (seq !== reqSeqRef.current) return;
       setData({ ...res, _mult: stepMultiplier });
       setError(null);
     } catch (err: any) {
+      if (seq !== reqSeqRef.current) return;
       setError(err?.message || "Failed to load Order Flow data");
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) {
+        setLoading(false);
+      }
     }
-  }, [symbol, timeframe, stepMultiplier]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [symbol, timeframe, stepMultiplier]);
 
   useEffect(() => {
     setLoading(true);
