@@ -123,58 +123,95 @@ async def init_db() -> None:
                 ):
                     if col not in bt_cols:
                         await conn.execute(text(ddl))
-        else:
-            # PostgreSQL safe idempotent column migrations
-            for stmt in (
-                "ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_triggered BOOLEAN DEFAULT FALSE",
-                "ALTER TABLE simulator_configs ADD COLUMN IF NOT EXISTS mcx_premium_pct FLOAT DEFAULT 15.3",
-                "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(16) DEFAULT 'USER'",
-                "UPDATE users SET role = 'ADMIN' WHERE is_admin = TRUE AND (role IS NULL OR role = 'USER')",
-                "ALTER TABLE users ADD COLUMN IF NOT EXISTS beta_status VARCHAR(16) DEFAULT 'APPROVED'",
-                "ALTER TABLE beta_product_events ADD COLUMN IF NOT EXISTS object_id VARCHAR(64)",
-                "ALTER TABLE beta_feedback ADD COLUMN IF NOT EXISTS status VARCHAR(16) DEFAULT 'OPEN'",
-                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS dsl_version VARCHAR(16) DEFAULT '2.0'",
-                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS author_mode VARCHAR(24) DEFAULT 'AI_ARCHITECT'",
-                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS approval_status VARCHAR(24) DEFAULT 'DRAFT'",
-                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS approved_version INTEGER",
-                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS dsl_json TEXT",
-                "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS visual_graph_json TEXT",
-                "ALTER TABLE apexpilot_strategy_versions ADD COLUMN IF NOT EXISTS approval_status VARCHAR(24) DEFAULT 'DRAFT'",
-                "ALTER TABLE apexpilot_strategy_versions ADD COLUMN IF NOT EXISTS dsl_json TEXT",
-                "ALTER TABLE apexpilot_strategy_versions ADD COLUMN IF NOT EXISTS visual_graph_json TEXT",
-                "ALTER TABLE positions ADD COLUMN IF NOT EXISTS tp_targets_json TEXT",
-                "ALTER TABLE positions ADD COLUMN IF NOT EXISTS executed_tp_indices_json TEXT DEFAULT '[]'",
-                "ALTER TABLE positions ADD COLUMN IF NOT EXISTS initial_quantity FLOAT",
-                "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS status VARCHAR(24) DEFAULT 'COMPLETED'",
-                "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS progress_pct INTEGER DEFAULT 100",
-                "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS error_message TEXT",
-                "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS data_coverage_json TEXT",
-                "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS analytics_json TEXT",
-            ):
-                await conn.execute(text(stmt))
-
-        # Idempotent performance indexes for hot queries (SQLite & PostgreSQL)
-        for idx_stmt in (
-            "CREATE INDEX IF NOT EXISTS ix_orders_symbol_status ON orders (symbol, status)",
-            "CREATE INDEX IF NOT EXISTS ix_orders_account_status_created ON orders (account_id, status, created_at)",
-            "CREATE INDEX IF NOT EXISTS ix_orders_account_client_id ON orders (account_id, client_order_id)",
-            "CREATE INDEX IF NOT EXISTS ix_positions_account_symbol ON positions (account_id, symbol)",
-            "CREATE INDEX IF NOT EXISTS ix_trades_account_closed ON trades (account_id, closed_at)",
-            "CREATE INDEX IF NOT EXISTS ix_trades_account_strat_closed ON trades (account_id, strategy_tag, closed_at)",
-            "CREATE INDEX IF NOT EXISTS ix_apexpilot_strategies_user_updated ON apexpilot_strategies (user_id, updated_at)",
-            "CREATE INDEX IF NOT EXISTS ix_apexpilot_strat_versions_strat_ver ON apexpilot_strategy_versions (strategy_id, version)",
-            "CREATE INDEX IF NOT EXISTS ix_apexpilot_backtests_user_created ON apexpilot_backtests (user_id, created_at)",
-            "CREATE INDEX IF NOT EXISTS ix_apexpilot_bots_user_account ON apexpilot_bots (user_id, account_id)",
-            "CREATE INDEX IF NOT EXISTS ix_apexpilot_bot_notifs_bot ON apexpilot_notifications (bot_id)",
-            "CREATE INDEX IF NOT EXISTS ix_apexpilot_bot_notifs_user_dedup ON apexpilot_notifications (user_id, dedup_key)",
-            "CREATE INDEX IF NOT EXISTS ix_beta_sessions_active_hb ON user_sessions (is_active, last_heartbeat_at)",
-        ):
-            await conn.execute(text(idx_stmt))
-
-        if settings.DATABASE_URL.startswith("sqlite"):
             u_res = await conn.execute(text("PRAGMA table_info(users)"))
             u_cols = {row[1] for row in u_res.fetchall()}
             if "token_version" not in u_cols:
                 await conn.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 1"))
-        else:
-            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER DEFAULT 1"))
+
+            for idx_stmt in (
+                "CREATE INDEX IF NOT EXISTS ix_orders_symbol_status ON orders (symbol, status)",
+                "CREATE INDEX IF NOT EXISTS ix_orders_account_status_created ON orders (account_id, status, created_at)",
+                "CREATE INDEX IF NOT EXISTS ix_orders_account_client_id ON orders (account_id, client_order_id)",
+                "CREATE INDEX IF NOT EXISTS ix_positions_account_symbol ON positions (account_id, symbol)",
+                "CREATE INDEX IF NOT EXISTS ix_trades_account_closed ON trades (account_id, closed_at)",
+                "CREATE INDEX IF NOT EXISTS ix_trades_account_strat_closed ON trades (account_id, strategy_tag, closed_at)",
+                "CREATE INDEX IF NOT EXISTS ix_apexpilot_strategies_user_updated ON apexpilot_strategies (user_id, updated_at)",
+                "CREATE INDEX IF NOT EXISTS ix_apexpilot_strat_versions_strat_ver ON apexpilot_strategy_versions (strategy_id, version)",
+                "CREATE INDEX IF NOT EXISTS ix_apexpilot_backtests_user_created ON apexpilot_backtests (user_id, created_at)",
+                "CREATE INDEX IF NOT EXISTS ix_apexpilot_bots_user_account ON apexpilot_bots (user_id, account_id)",
+                "CREATE INDEX IF NOT EXISTS ix_apexpilot_bot_notifs_bot ON apexpilot_notifications (bot_id)",
+                "CREATE INDEX IF NOT EXISTS ix_apexpilot_bot_notifs_user_dedup ON apexpilot_notifications (user_id, dedup_key)",
+                "CREATE INDEX IF NOT EXISTS ix_beta_sessions_active_hb ON user_sessions (is_active, last_heartbeat_at)",
+            ):
+                await conn.execute(text(idx_stmt))
+
+    if not settings.DATABASE_URL.startswith("sqlite"):
+        # PostgreSQL: check information_schema / pg_indexes first so existing columns/indexes
+        # never acquire AccessExclusiveLock during zero-downtime rolling deploys, and run
+        # missing DDLs in AUTOCOMMIT to prevent multi-table lock-order deadlocks.
+        async with engine.connect() as ac_conn:
+            ac_conn = await ac_conn.execution_options(isolation_level="AUTOCOMMIT")
+            col_rows = (
+                await ac_conn.execute(
+                    text("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = 'public'")
+                )
+            ).fetchall()
+            existing_cols = {(r[0], r[1]) for r in col_rows}
+
+            pg_col_migrations = (
+                ("orders", "is_triggered", "ALTER TABLE orders ADD COLUMN IF NOT EXISTS is_triggered BOOLEAN DEFAULT FALSE"),
+                ("simulator_configs", "mcx_premium_pct", "ALTER TABLE simulator_configs ADD COLUMN IF NOT EXISTS mcx_premium_pct FLOAT DEFAULT 15.3"),
+                ("users", "role", "ALTER TABLE users ADD COLUMN IF NOT EXISTS role VARCHAR(16) DEFAULT 'USER'"),
+                ("users", "beta_status", "ALTER TABLE users ADD COLUMN IF NOT EXISTS beta_status VARCHAR(16) DEFAULT 'APPROVED'"),
+                ("users", "token_version", "ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER DEFAULT 1"),
+                ("beta_product_events", "object_id", "ALTER TABLE beta_product_events ADD COLUMN IF NOT EXISTS object_id VARCHAR(64)"),
+                ("beta_feedback", "status", "ALTER TABLE beta_feedback ADD COLUMN IF NOT EXISTS status VARCHAR(16) DEFAULT 'OPEN'"),
+                ("apexpilot_strategies", "dsl_version", "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS dsl_version VARCHAR(16) DEFAULT '2.0'"),
+                ("apexpilot_strategies", "author_mode", "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS author_mode VARCHAR(24) DEFAULT 'AI_ARCHITECT'"),
+                ("apexpilot_strategies", "approval_status", "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS approval_status VARCHAR(24) DEFAULT 'DRAFT'"),
+                ("apexpilot_strategies", "approved_version", "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS approved_version INTEGER"),
+                ("apexpilot_strategies", "dsl_json", "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS dsl_json TEXT"),
+                ("apexpilot_strategies", "visual_graph_json", "ALTER TABLE apexpilot_strategies ADD COLUMN IF NOT EXISTS visual_graph_json TEXT"),
+                ("apexpilot_strategy_versions", "approval_status", "ALTER TABLE apexpilot_strategy_versions ADD COLUMN IF NOT EXISTS approval_status VARCHAR(24) DEFAULT 'DRAFT'"),
+                ("apexpilot_strategy_versions", "dsl_json", "ALTER TABLE apexpilot_strategy_versions ADD COLUMN IF NOT EXISTS dsl_json TEXT"),
+                ("apexpilot_strategy_versions", "visual_graph_json", "ALTER TABLE apexpilot_strategy_versions ADD COLUMN IF NOT EXISTS visual_graph_json TEXT"),
+                ("positions", "tp_targets_json", "ALTER TABLE positions ADD COLUMN IF NOT EXISTS tp_targets_json TEXT"),
+                ("positions", "executed_tp_indices_json", "ALTER TABLE positions ADD COLUMN IF NOT EXISTS executed_tp_indices_json TEXT DEFAULT '[]'"),
+                ("positions", "initial_quantity", "ALTER TABLE positions ADD COLUMN IF NOT EXISTS initial_quantity FLOAT"),
+                ("apexpilot_backtests", "status", "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS status VARCHAR(24) DEFAULT 'COMPLETED'"),
+                ("apexpilot_backtests", "progress_pct", "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS progress_pct INTEGER DEFAULT 100"),
+                ("apexpilot_backtests", "error_message", "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS error_message TEXT"),
+                ("apexpilot_backtests", "data_coverage_json", "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS data_coverage_json TEXT"),
+                ("apexpilot_backtests", "analytics_json", "ALTER TABLE apexpilot_backtests ADD COLUMN IF NOT EXISTS analytics_json TEXT"),
+            )
+            for tbl, col, ddl in pg_col_migrations:
+                if (tbl, col) not in existing_cols:
+                    await ac_conn.execute(text(ddl))
+
+            await ac_conn.execute(
+                text("UPDATE users SET role = 'ADMIN' WHERE is_admin = TRUE AND (role IS NULL OR role = 'USER')")
+            )
+
+            idx_rows = (
+                await ac_conn.execute(text("SELECT indexname FROM pg_indexes WHERE schemaname = 'public'"))
+            ).fetchall()
+            existing_indexes = {r[0] for r in idx_rows}
+
+            pg_indexes = (
+                ("ix_orders_symbol_status", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_orders_symbol_status ON orders (symbol, status)"),
+                ("ix_orders_account_status_created", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_orders_account_status_created ON orders (account_id, status, created_at)"),
+                ("ix_orders_account_client_id", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_orders_account_client_id ON orders (account_id, client_order_id)"),
+                ("ix_positions_account_symbol", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_positions_account_symbol ON positions (account_id, symbol)"),
+                ("ix_trades_account_closed", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_trades_account_closed ON trades (account_id, closed_at)"),
+                ("ix_trades_account_strat_closed", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_trades_account_strat_closed ON trades (account_id, strategy_tag, closed_at)"),
+                ("ix_apexpilot_strategies_user_updated", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_apexpilot_strategies_user_updated ON apexpilot_strategies (user_id, updated_at)"),
+                ("ix_apexpilot_strat_versions_strat_ver", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_apexpilot_strat_versions_strat_ver ON apexpilot_strategy_versions (strategy_id, version)"),
+                ("ix_apexpilot_backtests_user_created", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_apexpilot_backtests_user_created ON apexpilot_backtests (user_id, created_at)"),
+                ("ix_apexpilot_bots_user_account", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_apexpilot_bots_user_account ON apexpilot_bots (user_id, account_id)"),
+                ("ix_apexpilot_bot_notifs_bot", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_apexpilot_bot_notifs_bot ON apexpilot_notifications (bot_id)"),
+                ("ix_apexpilot_bot_notifs_user_dedup", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_apexpilot_bot_notifs_user_dedup ON apexpilot_notifications (user_id, dedup_key)"),
+                ("ix_beta_sessions_active_hb", "CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_beta_sessions_active_hb ON user_sessions (is_active, last_heartbeat_at)"),
+            )
+            for idx_name, idx_ddl in pg_indexes:
+                if idx_name not in existing_indexes:
+                    await ac_conn.execute(text(idx_ddl))
