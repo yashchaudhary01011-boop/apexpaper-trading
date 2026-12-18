@@ -22,10 +22,31 @@ class WebSocketBroadcaster:
             if is_admin:
                 self._admins.add(ws)
 
+    async def update_auth(self, ws: WebSocket, user_id: Optional[str], is_admin: bool = False) -> None:
+        async with self._lock:
+            if ws in self._connections:
+                self._connections[ws] = user_id
+                if is_admin:
+                    self._admins.add(ws)
+                else:
+                    self._admins.discard(ws)
+
     async def disconnect(self, ws: WebSocket) -> None:
         async with self._lock:
             self._connections.pop(ws, None)
             self._admins.discard(ws)
+
+    async def disconnect_user(self, user_id: str) -> None:
+        async with self._lock:
+            targets = [ws for ws, uid in self._connections.items() if uid == user_id]
+            for ws in targets:
+                self._connections.pop(ws, None)
+                self._admins.discard(ws)
+        for ws in targets:
+            try:
+                await ws.close(code=4001, reason="Session revoked")
+            except Exception:
+                pass
 
     def stats(self) -> Dict[str, int]:
         total = len(self._connections)

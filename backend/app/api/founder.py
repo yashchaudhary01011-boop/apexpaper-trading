@@ -253,9 +253,11 @@ async def founder_update_user_status(
     elif payload.action == "reject":
         u.beta_status = "REJECTED"
         u.is_active = False
+        u.token_version = (getattr(u, "token_version", 1) or 1) + 1
     elif payload.action == "suspend":
         u.beta_status = "SUSPENDED"
         u.is_active = False
+        u.token_version = (getattr(u, "token_version", 1) or 1) + 1
     elif payload.action == "reactivate":
         u.beta_status = "APPROVED"
         u.is_active = True
@@ -270,6 +272,10 @@ async def founder_update_user_status(
         sanitize_text(payload.reason or f"Set {u.username} to {u.beta_status}", 250),
     )
     await db.commit()
+    if payload.action in ("reject", "suspend"):
+        from app.services.ws_broadcaster import ws_broadcaster
+
+        await ws_broadcaster.disconnect_user(u.id)
     return {"user_id": u.id, "beta_status": u.beta_status, "is_active": u.is_active}
 
 

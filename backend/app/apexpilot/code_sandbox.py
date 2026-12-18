@@ -14,10 +14,31 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
+import httpx
+from app.core.config import get_settings
+from app.apexpilot.sandbox_worker import SANDBOX_WORKER as _SANDBOX_WORKER
 from app.market_data.base import NormalizedCandle
+
+_LOCAL_SANDBOX_SEM = threading.BoundedSemaphore(4)
+
+
+def is_sandbox_execution_allowed() -> Tuple[bool, str]:
+    settings = get_settings()
+    if settings.SANDBOX_RUNNER_URL.strip():
+        return True, ""
+    if settings.ENVIRONMENT.lower().strip() in {"development", "dev", "local", "test"}:
+        return True, ""
+    if settings.ALLOW_LOCAL_INPROCESS_SANDBOX:
+        return True, ""
+    return (
+        False,
+        "Untrusted Python Code Lab execution is disabled in this environment until an isolated sandbox runner (SANDBOX_RUNNER_URL) is configured.",
+    )
 
 MAX_CODE_CHARS = 16000
 MAX_LOG_CHARS = 4096
@@ -177,6 +198,11 @@ def validate_python_strategy_ast(code: str) -> Dict[str, Any]:
 
     try:
         tree = ast.parse(code, mode="exec")
+    except (RecursionError, MemoryError):
+        return {
+            "valid": False,
+            "errors": [{"line": 1, "code": "INVALID_AST", "message": "Code nesting exceeds sandbox complexity limit."}],
+        }
     except SyntaxError as exc:
         return {
             "valid": False,
@@ -190,6 +216,7 @@ def validate_python_strategy_ast(code: str) -> Dict[str, Any]:
             ],
         }
 
+    FORBIDDEN_ATTRS = {"format", "format_map", "gi_frame", "cr_frame", "ag_frame", "f_locals", "f_globals", "f_back", "f_builtins", "func_globals", "func_code"}
     has_entrypoint = False
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
@@ -210,12 +237,12 @@ def validate_python_strategy_ast(code: str) -> Dict[str, Any]:
                         "message": "`generate_signal(ctx)` must accept `ctx` as its first argument.",
                     }
                 )
-        elif isinstance(node, ast.Attribute) and node.attr.startswith("__"):
+        elif isinstance(node, ast.Attribute) and (node.attr.startswith("__") or node.attr in FORBIDDEN_ATTRS):
             errors.append(
                 {
                     "line": getattr(node, "lineno", 1),
                     "code": "FORBIDDEN_DUNDER",
-                    "message": f"Access to dunder attribute `{node.attr}` is forbidden in sandbox.",
+                    "message": f"Access to attribute `{node.attr}` is forbidden in sandbox.",
                 }
             )
         elif isinstance(node, ast.Name) and node.id in FORBIDDEN_CALLS:
@@ -253,6 +280,9 @@ import json, math, sys, traceback
 try:
     import resource
     resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024, 256 * 1024 * 1024))
+    resource.setrlimit(resource.RLIMIT_CPU, (5, 5))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
 except Exception:
     pass
 
@@ -386,19 +416,44 @@ if __name__ == "__main__":
 
 
 def _run_worker(payload: Dict[str, Any], timeout_sec: float = 8.0) -> Dict[str, Any]:
+    allowed, reason = is_sandbox_execution_allowed()
+    if not allowed:
+        return {"ok": False, "error": reason, "line": 1, "logs": []}
+
+    settings = get_settings()
+    runner_url = settings.SANDBOX_RUNNER_URL.strip().rstrip("/")
+    if runner_url:
+        headers = {"Content-Type": "application/json"}
+        if settings.SANDBOX_RUNNER_SECRET:
+            headers["X-Sandbox-Secret"] = settings.SANDBOX_RUNNER_SECRET
+        try:
+            with httpx.Client(timeout=timeout_sec + 2.0) as client:
+                resp = client.post(f"{runner_url}/execute", json=payload, headers=headers)
+                if resp.status_code != 200:
+                    return {"ok": False, "error": f"Sandbox runner rejected execution ({resp.status_code}).", "line": 1, "logs": []}
+                return resp.json()
+        except Exception as exc:
+            return {"ok": False, "error": f"Isolated sandbox runner unavailable: {exc}", "line": 1, "logs": []}
+
+    if not _LOCAL_SANDBOX_SEM.acquire(timeout=2.0):
+        return {"ok": False, "error": "Sandbox concurrency limit reached. Please retry.", "line": 1, "logs": []}
     try:
-        proc = subprocess.run(
-            [sys.executable, "-I", "-c", _SANDBOX_WORKER],
-            input=json.dumps(payload),
-            capture_output=True,
-            text=True,
-            timeout=timeout_sec,
-            env={"PATH": os.environ.get("PATH", ""), "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")},
-        )
+        with tempfile.TemporaryDirectory(prefix="apexpaper_sb_") as tmpdir:
+            proc = subprocess.run(
+                [sys.executable, "-I", "-c", _SANDBOX_WORKER],
+                input=json.dumps(payload),
+                capture_output=True,
+                text=True,
+                timeout=timeout_sec,
+                cwd=tmpdir,
+                env={"PATH": os.environ.get("PATH", ""), "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")},
+            )
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": f"Sandbox execution timed out after {timeout_sec}s.", "line": 1, "logs": []}
     except Exception as exc:
         return {"ok": False, "error": f"Sandbox launch error: {exc}", "line": 1, "logs": []}
+    finally:
+        _LOCAL_SANDBOX_SEM.release()
 
     if proc.returncode != 0 and not proc.stdout.strip():
         return {"ok": False, "error": (proc.stderr or "Sandbox process exited abnormally")[:400], "line": 1, "logs": []}

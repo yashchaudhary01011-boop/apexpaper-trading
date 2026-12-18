@@ -28,7 +28,7 @@ from app.apexpilot.prebuilt import PREBUILT_STRATEGIES
 from app.apexpilot.rule_engine import compute_strategy_dna, evaluate_strategy_on_candles
 from app.apexpilot.validator import validate_strategy_dsl
 from app.core.database import get_db
-from app.core.rate_limit import rate_limit_orders
+from app.core.rate_limit import rate_limit_ai, rate_limit_heavy, rate_limit_orders
 from app.market_data.manager import market_data_manager
 from app.models.account import TradingAccount
 from app.models.apexpilot import (
@@ -444,7 +444,14 @@ async def create_strategy(
     created_bot = None
     if payload.auto_create_bot:
         acc_id = payload.account_id
-        if not acc_id:
+        if acc_id:
+            acc_res = await db.execute(
+                select(TradingAccount).where(TradingAccount.id == acc_id, TradingAccount.user_id == user.id)
+            )
+            acc = acc_res.scalar_one_or_none()
+            if not acc:
+                raise HTTPException(status_code=404, detail="Trading account not found")
+        else:
             acc_res = await db.execute(
                 select(TradingAccount).where(TradingAccount.user_id == user.id).order_by(TradingAccount.created_at)
             )
@@ -678,7 +685,7 @@ async def _run_async_backtest_job(
             _ACTIVE_BACKTEST_TASKS.pop(run_id, None)
 
 
-@router.post("/backtest")
+@router.post("/backtest", dependencies=[Depends(rate_limit_heavy)])
 async def execute_backtest(
     payload: BacktestReq,
     user: User = Depends(get_current_user),
@@ -889,12 +896,14 @@ async def export_backtest_csv(
     buf = io.StringIO()
     writer = csv.writer(buf)
     writer.writerow(["trade_id", "strategy_version", "symbol", "side", "qty", "entry_price", "exit_price", "entry_time", "exit_time", "net_pnl", "fees", "r_multiple", "close_reason", "reason"])
+    from app.services.analytics import sanitize_csv_cell
+
     for idx, t in enumerate(trades):
         writer.writerow([
             f"{backtest_id[:8]}-{idx + 1}",
             run.strategy_version,
-            t.get("symbol"),
-            t.get("side"),
+            sanitize_csv_cell(t.get("symbol")),
+            sanitize_csv_cell(t.get("side")),
             t.get("qty"),
             t.get("entry_price"),
             t.get("exit_price"),
@@ -903,8 +912,8 @@ async def export_backtest_csv(
             t.get("net_pnl"),
             t.get("fees", 0),
             t.get("r_multiple"),
-            t.get("close_reason"),
-            t.get("reason"),
+            sanitize_csv_cell(t.get("close_reason")),
+            sanitize_csv_cell(t.get("reason")),
         ])
     return Response(
         content=buf.getvalue(),
@@ -1140,8 +1149,13 @@ async def update_bot(
         new_strat = s_res.scalar_one_or_none()
         if not new_strat:
             raise HTTPException(status_code=404, detail="Strategy not found")
+        if bot.status == "ACTIVE" and new_strat.approval_status != "APPROVED":
+            raise HTTPException(
+                status_code=400,
+                detail="Cannot assign an unapproved strategy to an active bot. Approve the strategy first.",
+            )
         bot.strategy_id = new_strat.id
-        bot.strategy_version = new_strat.version
+        bot.strategy_version = new_strat.approved_version or new_strat.version
         reset_bars = True
     if payload.pairs_mode is not None:
         bot.pairs_mode = payload.pairs_mode
@@ -1552,15 +1566,20 @@ async def get_code_lab_templates(user: User = Depends(get_current_user)):
     return {"templates": CODE_LAB_TEMPLATES}
 
 
-@router.post("/code-lab/test")
+@router.post("/code-lab/test", dependencies=[Depends(rate_limit_heavy)])
 async def test_code_lab_strategy(
     payload: CodeLabTestReq,
     user: User = Depends(get_current_user),
 ):
     from app.apexpilot.code_sandbox import (
         evaluate_python_series_in_sandbox,
+        is_sandbox_execution_allowed,
         validate_python_strategy_ast,
     )
+
+    allowed, reason = is_sandbox_execution_allowed()
+    if not allowed:
+        raise HTTPException(status_code=503, detail=reason)
 
     ast_res = validate_python_strategy_ast(payload.code)
     if not ast_res["valid"]:
@@ -1591,12 +1610,13 @@ async def test_code_lab_strategy(
         }
 
     indices = list(range(30, len(candles)))
-    res = evaluate_python_series_in_sandbox(
+    res = await asyncio.to_thread(
+        evaluate_python_series_in_sandbox,
         payload.code,
         candles,
         payload.indicators or {},
         indices,
-        timeout_sec=6.0,
+        6.0,
     )
     all_results = res.get("results") or []
     triggered = [r for r in all_results if r.get("signal") in ("BUY", "SELL")]

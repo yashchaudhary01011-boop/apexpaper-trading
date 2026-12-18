@@ -170,3 +170,11 @@ async def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS ix_beta_sessions_active_hb ON beta_user_sessions (is_active, last_heartbeat_at)",
         ):
             await conn.execute(text(idx_stmt))
+
+        if settings.DATABASE_URL.startswith("sqlite"):
+            u_res = await conn.execute(text("PRAGMA table_info(users)"))
+            u_cols = {row[1] for row in u_res.fetchall()}
+            if "token_version" not in u_cols:
+                await conn.execute(text("ALTER TABLE users ADD COLUMN token_version INTEGER DEFAULT 1"))
+        else:
+            await conn.execute(text("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER DEFAULT 1"))

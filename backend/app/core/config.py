@@ -6,7 +6,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     APP_NAME: str = "ApexPaper Trading Simulator"
     ENVIRONMENT: str = "development"
-    DEBUG: bool = True
+    DEBUG: bool = False
     LOG_LEVEL: str = "INFO"
 
     SECRET_KEY: str = "dev-only-change-me-in-production-use-64-char-random-string"
@@ -31,6 +31,11 @@ class Settings(BaseSettings):
     AI_TIMEOUT_SECONDS: float = 15.0
     AI_MAX_TOKENS: int = 1200
 
+    # Isolated Python Code Lab Sandbox Runner (recommended in production)
+    SANDBOX_RUNNER_URL: str = ""
+    SANDBOX_RUNNER_SECRET: str = ""
+    ALLOW_LOCAL_INPROCESS_SANDBOX: bool = False
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
     @property
@@ -41,6 +46,13 @@ class Settings(BaseSettings):
 @lru_cache
 def get_settings() -> Settings:
     s = Settings()
-    if s.ENVIRONMENT.lower() == "production" and s.SECRET_KEY.startswith("dev-only-"):
-        raise RuntimeError("SECRET_KEY must be set to a strong random value in production.")
+    env = s.ENVIRONMENT.lower().strip()
+    if env not in {"development", "dev", "local", "test"}:
+        if (
+            not s.SECRET_KEY
+            or len(s.SECRET_KEY) < 32
+            or s.SECRET_KEY.startswith("dev-only-")
+            or s.SECRET_KEY.startswith("change-me")
+        ):
+            raise RuntimeError("SECRET_KEY must be a strong (>=32 char) random value outside local/test environments.")
     return s

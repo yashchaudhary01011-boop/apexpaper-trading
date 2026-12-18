@@ -209,11 +209,11 @@ class ApexPilotBotRunner:
 
         created_signals: List[BotSignal] = []
         scanned_notes: List[str] = []
-        strat_res = await db.execute(select(Strategy).where(Strategy.id == bot.strategy_id))
+        strat_res = await db.execute(select(Strategy).where(Strategy.id == bot.strategy_id, Strategy.user_id == bot.user_id))
         strategy = strat_res.scalar_one_or_none()
-        acc_res = await db.execute(select(TradingAccount).where(TradingAccount.id == bot.account_id))
+        acc_res = await db.execute(select(TradingAccount).where(TradingAccount.id == bot.account_id, TradingAccount.user_id == bot.user_id))
         account = acc_res.scalar_one_or_none()
-        if not strategy or not account:
+        if not strategy or not account or account.is_trading_halted:
             return created_signals
 
         # Enforce approved, immutable StrategyVersion execution

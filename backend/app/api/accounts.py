@@ -112,10 +112,23 @@ async def update_account(
     if payload.default_leverage is not None:
         acc.default_leverage = payload.default_leverage
     if payload.is_trading_halted is not None:
-        acc.is_trading_halted = payload.is_trading_halted
-        if not payload.is_trading_halted:
+        if not payload.is_trading_halted and acc.is_trading_halted:
+            from app.engine.risk import evaluate_account_risk
+
+            pos_res = await db.execute(select(Position).where(Position.account_id == acc.id))
+            positions = list(pos_res.scalars().all())
+            prev_halt = acc.is_trading_halted
+            acc.is_trading_halted = False
+            breached, reason = evaluate_account_risk(acc, positions, market_data_manager.latest_ticks)
+            if breached:
+                acc.is_trading_halted = prev_halt
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Cannot resume trading while risk limit is breached: {reason}",
+                )
             acc.halt_reason = None
-            acc.daily_start_equity = acc.balance
+        else:
+            acc.is_trading_halted = payload.is_trading_halted
 
     await db.commit()
     await db.refresh(acc)

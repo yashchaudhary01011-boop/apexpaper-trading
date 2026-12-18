@@ -9,11 +9,6 @@ export function useAuth() {
   const [authChecked, setAuthChecked] = useState(false);
 
   useEffect(() => {
-    const token = getToken();
-    if (!token) {
-      setAuthChecked(true);
-      return;
-    }
     api
       .me()
       .then((u) => setUser(u))
@@ -22,6 +17,7 @@ export function useAuth() {
   }, []);
 
   const logout = () => {
+    api.logout().catch(() => {});
     setToken(null);
     setUser(null);
   };

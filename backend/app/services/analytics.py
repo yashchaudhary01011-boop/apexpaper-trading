@@ -1,5 +1,5 @@
 from collections import defaultdict
-from typing import List
+from typing import Any, List
 from app.models.account import TradingAccount
 from app.models.trade import Trade
 from app.schemas.trade import AnalyticsSummary, BreakdownItem, EquityPoint
@@ -341,6 +341,16 @@ def compute_advanced_analytics(
     }
 
 
+def sanitize_csv_cell(val: Any) -> Any:
+    """Neutralize spreadsheet formula injection while preserving numeric values."""
+    if val is None or isinstance(val, (int, float)):
+        return val
+    s = str(val)
+    if s and s[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + s
+    return s
+
+
 def export_analytics_csv(trades: List[Trade]) -> str:
     import csv
     import io
@@ -372,9 +382,9 @@ def export_analytics_csv(trades: List[Trade]) -> str:
         hold_min = round(max(0.0, (cdt - odt).total_seconds() / 60.0), 2) if (odt and cdt) else 0.0
         writer.writerow(
             [
-                t.id,
-                t.symbol,
-                t.side,
+                sanitize_csv_cell(t.id),
+                sanitize_csv_cell(t.symbol),
+                sanitize_csv_cell(t.side),
                 t.quantity,
                 t.entry_price,
                 t.exit_price,
@@ -383,8 +393,8 @@ def export_analytics_csv(trades: List[Trade]) -> str:
                 t.net_pnl,
                 t.r_multiple if t.r_multiple is not None else "",
                 hold_min,
-                t.strategy_tag or "",
-                t.close_reason,
+                sanitize_csv_cell(t.strategy_tag or ""),
+                sanitize_csv_cell(t.close_reason),
                 odt.isoformat() if odt else "",
                 cdt.isoformat() if cdt else "",
             ]

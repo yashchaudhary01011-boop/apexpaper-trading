@@ -553,7 +553,7 @@ class ExecutionEngine:
                         select(TradingAccount).where(TradingAccount.id == order.account_id)
                     )
                     account = acc_res.scalar_one_or_none()
-                    if account and await self._evaluate_order_on_tick(db, account, order, tick, cfg):
+                    if account and not account.is_trading_halted and await self._evaluate_order_on_tick(db, account, order, tick, cfg):
                         touched_accounts.add(account.id)
 
                 # 2. Evaluate SL / TP / Trailing Stops / Liquidation on open positions

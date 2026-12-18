@@ -100,14 +100,16 @@ export function useMarketStream(user: User | null, callbacks: StreamCallbacks) {
     const connect = () => {
       if (!alive) return;
       const token = getToken();
-      const wsEndpoint = token ? `${WS_URL}?token=${encodeURIComponent(token)}` : WS_URL;
-      const ws = new WebSocket(wsEndpoint);
+      const ws = new WebSocket(WS_URL);
       wsRef.current = ws;
 
       ws.onopen = () => {
         if (!alive) {
           ws.close();
           return;
+        }
+        if (token && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "auth", token }));
         }
         reconnectAttempts = 0;
         lastServerActivityAt = Date.now();

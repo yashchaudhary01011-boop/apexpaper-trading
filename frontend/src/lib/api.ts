@@ -12,8 +12,15 @@ export function setToken(token: string | null) {
   else localStorage.removeItem("apexpaper_token");
 }
 
+export function getCookie(name: string): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(new RegExp(`(?:^|; )${name}=([^;]*)`));
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
+  const method = (options.method || "GET").toUpperCase();
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(options.headers as Record<string, string>),
@@ -21,8 +28,13 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (token) {
     headers["Authorization"] = `Bearer ${token}`;
   }
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(method)) {
+    const csrf = getCookie("apexpaper_csrf");
+    if (csrf) {
+      headers["X-CSRF-Token"] = csrf;
+    }
+  }
 
-  const method = (options.method || "GET").toUpperCase();
   const timeoutMs = path.includes("/backtest") ? 60000 : 25000;
   const maxAttempts = method === "GET" ? 2 : 1;
 
@@ -32,6 +44,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     try {
       const res = await fetch(`${API_URL}${path}`, {
         ...options,
+        credentials: "include",
         headers,
         signal: controller.signal,
       });
@@ -76,6 +89,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 export const api = {
   // Auth
   demoLogin: () => request<{ access_token: string; user: any }>("/api/auth/demo", { method: "POST" }),
+  logout: () => request<{ status: string }>("/api/auth/logout", { method: "POST" }),
   login: (username_or_email: string, password: string) =>
     request<{ access_token: string; user: any }>("/api/auth/login", {
       method: "POST",
