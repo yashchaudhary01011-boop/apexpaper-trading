@@ -165,9 +165,9 @@ async def init_db() -> None:
             "CREATE INDEX IF NOT EXISTS ix_apexpilot_strat_versions_strat_ver ON apexpilot_strategy_versions (strategy_id, version)",
             "CREATE INDEX IF NOT EXISTS ix_apexpilot_backtests_user_created ON apexpilot_backtests (user_id, created_at)",
             "CREATE INDEX IF NOT EXISTS ix_apexpilot_bots_user_account ON apexpilot_bots (user_id, account_id)",
-            "CREATE INDEX IF NOT EXISTS ix_apexpilot_bot_notifs_bot ON apexpilot_bot_notifications (bot_id)",
-            "CREATE INDEX IF NOT EXISTS ix_apexpilot_bot_notifs_user_dedup ON apexpilot_bot_notifications (user_id, dedup_key)",
-            "CREATE INDEX IF NOT EXISTS ix_beta_sessions_active_hb ON beta_user_sessions (is_active, last_heartbeat_at)",
+            "CREATE INDEX IF NOT EXISTS ix_apexpilot_bot_notifs_bot ON apexpilot_notifications (bot_id)",
+            "CREATE INDEX IF NOT EXISTS ix_apexpilot_bot_notifs_user_dedup ON apexpilot_notifications (user_id, dedup_key)",
+            "CREATE INDEX IF NOT EXISTS ix_beta_sessions_active_hb ON user_sessions (is_active, last_heartbeat_at)",
         ):
             await conn.execute(text(idx_stmt))
 
